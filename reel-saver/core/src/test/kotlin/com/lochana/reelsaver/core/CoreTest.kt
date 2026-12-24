@@ -14,6 +14,7 @@ class CoreTest {
         assertEquals("https://www.facebook.com/share/r/1AbC/", Links.find("Look! https://www.facebook.com/share/r/1AbC/ nice"))
         assertEquals("https://fb.watch/xyz/", Links.find("fb.watch/xyz/"))
         assertEquals("https://m.facebook.com/reel/123456789", Links.find("http://m.facebook.com/reel/123456789"))
+        assertEquals("https://vt.tiktok.com/ZSabc/", Links.find("Check https://vt.tiktok.com/ZSabc/ out"))
         assertNull(Links.find("https://example.com/reel/123456789"))
         assertNull(Links.find("hello"))
     }
@@ -85,6 +86,44 @@ class CoreTest {
         System.getenv("JOIN_OUT")?.let { out.copyTo(File(it), overwrite = true) }
     }
 
+    @Test fun takesSoundOutOfCompleteVideo() {
+        val whole = temp(".mp4")
+        Mp4Joiner.join(listOf(resource("video.mp4"), resource("audio.mp4")), whole)
+        val direct = temp(".m4a"); val extracted = temp(".m4a")
+        Mp4Joiner.join(listOf(resource("audio.mp4")), direct)
+        Mp4Joiner.extractSound(whole, extracted)
+        assertArrayEquals(direct.readBytes(), extracted.readBytes())
+        val silent = temp(".mp4").also { Mp4Joiner.join(listOf(resource("video.mp4")), it) }
+        assertThrows(java.io.IOException::class.java) { Mp4Joiner.extractSound(silent, extracted) }
+    }
+
+    private fun tikTok(detail: String) = Page(
+        "https://www.tiktok.com/@me/video/7300000000000000001",
+        """<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{"__DEFAULT_SCOPE__":{"webapp.video-detail":$detail}}</script>""",
+        "tt_chain_token=abc",
+    )
+
+    @Test fun readsTikTokStreamsWithoutWatermark() {
+        fun stream(name: String, codec: String, w: Int, h: Int, rate: Int) =
+            """{"Bitrate":$rate,"CodecType":"$codec","PlayAddr":{"DataSize":"1000","Width":$w,"Height":$h,"UrlList":["https://v16-webapp-prime.tiktok.com/$name"]}}"""
+        val r = TikTokExtractor.parse(tikTok("""{"statusCode":0,"itemInfo":{"itemStruct":{"id":"7300000000000000001","desc":"Hi  there",
+            "video":{"duration":15,"downloadAddr":"https://v16-webapp-prime.tiktok.com/WATERMARK","bitrateInfo":[
+            ${stream("a", "h264", 576, 1024, 5)},${stream("b", "h265_hvc1", 1080, 1920, 9)},${stream("c", "bytevc2", 1080, 1920, 7)}]}}}}"""))!!
+        assertEquals(listOf("1080p" to Codec.HEVC, "576p" to Codec.H264), r.videos.map { it.label to it.codec })
+        assertFalse(r.toString().contains("WATERMARK"))
+        assertEquals("Hi there", r.title)
+        assertTrue(r.audio!!.insideVideo)
+        assertEquals("tt_chain_token=abc", r.headers["Cookie"])
+    }
+
+    @Test fun explainsUnavailableTikToks() {
+        fun failure(detail: String) = assertThrows(ReelException::class.java) { TikTokExtractor.parse(tikTok(detail)) }.failure
+        assertEquals(Failure.NOT_FOUND, failure("""{"statusCode":10204}"""))
+        assertEquals(Failure.NOT_PUBLIC, failure("""{"statusCode":10216}"""))
+        assertEquals(Failure.PHOTOS, failure("""{"statusCode":0,"itemInfo":{"itemStruct":{"imagePost":{}}}}"""))
+        assertNull(TikTokExtractor.parse(Page("https://www.tiktok.com/@a/video/1", "<html>Please wait</html>")))
+    }
+
     @Test fun refusesTruncatedDownload() {
         val cut = temp(".mp4")
         cut.writeBytes(resource("video.mp4").readBytes().let { it.copyOf(it.size - 500) })
@@ -103,11 +142,13 @@ class CoreTest {
             r.videos.forEach { println("   ${it.label} ${it.codec} ${it.bitrate} ~${r.totalSize(it)}") }
             val v = r.videos.first()
             val raw = File(dir, "${r.id}.v.mp4"); val a = File(dir, "${r.id}.a.mp4")
-            Http.download(v.url, raw) {}
+            val t = System.nanoTime()
+            Http.download(listOf(v.url to raw), r.headers) {}
+            println("   ${raw.length()} bytes in ${(System.nanoTime() - t) / 1_000_000} ms")
             if (v.separateAudio) {
-                r.audio?.let { Http.download(it.url, a) {}; Mp4Joiner.join(listOf(a), File(dir, "${r.id}.m4a")) }
+                r.audio?.let { Http.download(listOf(it.url to a), r.headers) {}; Mp4Joiner.join(listOf(a), File(dir, "${r.id}.m4a")) }
                 Mp4Joiner.join(listOfNotNull(raw, a.takeIf { r.audio != null }), File(dir, "${r.id}.mp4"))
-            }
+            } else Mp4Joiner.extractSound(raw, File(dir, "${r.id}.m4a"))
         } catch (e: ReelException) {
             println("$u -> ${e.failure}: ${e.message}"); failures += u
         } catch (e: java.io.IOException) {

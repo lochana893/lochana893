@@ -14,7 +14,14 @@ enum class Codec(val label: String) {
     }
 }
 
-data class AudioTrack(val url: String, val bitrate: Int, val sampleRate: Int)
+/** [insideVideo] means the sound must first be taken out of a complete video file. */
+data class AudioTrack(
+    val url: String,
+    val bitrate: Int,
+    val sampleRate: Int,
+    val insideVideo: Boolean = false,
+    val sizeBytes: Long = 0,
+)
 
 /** One downloadable quality. [separateAudio] is false when the file already contains its sound. */
 data class VideoOption(
@@ -41,11 +48,24 @@ data class Reel(
     val videos: List<VideoOption>,
     /** Highest-bitrate audio Facebook offers, or null if there is no separate audio stream. */
     val audio: AudioTrack?,
+    /** Request headers the video server insists on. */
+    val headers: Map<String, String> = emptyMap(),
 ) {
-    fun audioSize(): Long = ((audio?.bitrate ?: 0) * durationSec / 8).toLong()
+    fun audioSize(): Long = audio?.let { if (it.sizeBytes > 0) it.sizeBytes else (it.bitrate * durationSec / 8).toLong() } ?: 0
     fun totalSize(v: VideoOption): Long = v.sizeBytes + if (v.separateAudio) audioSize() else 0
 }
 
-enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, NETWORK }
+internal object Ranking {
+    // Bigger picture first; at the same size prefer the codec that plays everywhere.
+    val bestFirst = compareByDescending<VideoOption> { it.quality }
+        .thenBy { it.codec != Codec.H264 }
+        .thenByDescending { it.bitrate }
+
+    /** Sites may list one size at many bitrates; keep the best of each size and codec. */
+    fun pickBest(all: List<VideoOption>) =
+        all.groupBy { it.quality to it.codec }.map { (_, same) -> same.maxBy { it.bitrate } }
+}
+
+enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, BLOCKED, NETWORK }
 
 class ReelException(val failure: Failure, message: String, cause: Throwable? = null) : Exception(message, cause)

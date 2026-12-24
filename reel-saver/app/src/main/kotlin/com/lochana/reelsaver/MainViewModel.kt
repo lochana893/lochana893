@@ -57,7 +57,7 @@ class MainViewModel : ViewModel() {
     fun open(text: String) {
         val link = Links.find(text)
         if (link == null) {
-            ui.update { it.copy(link = text.trim().take(500), error = "That doesn't look like a Facebook link.") }
+            ui.update { it.copy(link = text.trim().take(500), error = "That doesn't look like a Facebook or TikTok link.") }
             return
         }
         job?.cancel()
@@ -70,7 +70,7 @@ class MainViewModel : ViewModel() {
                 ui.value = UiState(link = link, reel = reel, selected = best)
                 val picture = withContext(Dispatchers.IO) {
                     reel.thumbnailUrl?.let { url ->
-                        runCatching { Http.head(url, 3 * 1024 * 1024).first.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
+                        runCatching { Http.head(url, 3 * 1024 * 1024, reel.headers).first.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
                     }
                 }
                 ui.update { if (it.reel === reel) it.copy(thumbnail = picture) else it }
@@ -83,10 +83,12 @@ class MainViewModel : ViewModel() {
     }
 
     private fun message(e: Exception) = when ((e as? ReelException)?.failure) {
-        Failure.BAD_LINK -> "That doesn't look like a Facebook link."
-        Failure.NOT_FOUND -> "This reel was not found. It may have been deleted."
-        Failure.NOT_PUBLIC -> "No public video found at this link. Private and friends-only reels can't be downloaded."
-        Failure.NETWORK -> "Couldn't reach Facebook. Check your internet connection and try again."
+        Failure.BAD_LINK -> "That doesn't look like a Facebook or TikTok link."
+        Failure.NOT_FOUND -> "This video was not found. It may have been deleted."
+        Failure.NOT_PUBLIC -> "No public video found at this link. Private and friends-only videos can't be downloaded."
+        Failure.PHOTOS -> "This is a photo post. Only videos can be downloaded."
+        Failure.BLOCKED -> "TikTok didn't send the video. Wait a moment and try again."
+        Failure.NETWORK -> "Couldn't load the video. Check your internet connection and try again."
         null -> "Something went wrong. Please try again."
     }
 }

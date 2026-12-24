@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
     private fun paste() {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (text.isNullOrBlank()) toast("Copy a reel link first.") else model.open(text)
+        if (text.isNullOrBlank()) toast("Copy a video link first.") else model.open(text)
     }
 
     private fun requestDownload() {
@@ -186,7 +186,7 @@ private fun Screen(
                 value = ui.link,
                 onValueChange = model::setLink,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Facebook reel link") },
+                label = { Text("Facebook or TikTok link") },
                 singleLine = true,
                 enabled = !busy,
                 isError = ui.error != null,
@@ -215,7 +215,7 @@ private fun Screen(
                     Qualities(reel, ui.selected, !busy, model)
                 }
                 else -> Text(
-                    "In Facebook, open a reel, tap Share and choose Reel Saver. Or copy the link and tap Paste link.",
+                    "In Facebook or TikTok, open a video, tap Share and choose Reel Saver. Or copy the link and tap Paste link.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -255,9 +255,11 @@ private fun Qualities(reel: Reel, selected: VideoOption?, enabled: Boolean, mode
             Option(v.label, note, reel.totalSize(v), v == selected, enabled) { model.select(v) }
         }
         reel.audio?.let {
-            Option("Sound only", "M4A, ${kbps(it.bitrate)}", reel.audioSize(), selected == null, enabled) { model.select(null) }
+            val note = if (it.bitrate > 0) "M4A, ${kbps(it.bitrate)}" else "M4A, original sound"
+            Option("Sound only", note, if (it.insideVideo) 0 else reel.audioSize(), selected == null, enabled) { model.select(null) }
         }
         val sound = when {
+            reel.audio?.insideVideo == true -> "Saved without the TikTok watermark, with the original sound. A logo that was already in the uploaded video stays."
             reel.audio != null -> "Every quality includes the best sound Facebook has for this reel (${kbps(reel.audio!!.bitrate)} AAC), copied without any loss."
             reel.videos.any { it.separateAudio } -> "This reel has no sound."
             else -> null

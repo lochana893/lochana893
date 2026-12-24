@@ -9,7 +9,8 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 
 /**
- * Joins single-track fragmented MP4 files (what Facebook serves for each quality) into one ordinary MP4.
+ * Joins single-track MP4 files (what Facebook serves for each quality) into one ordinary MP4, and takes
+ * the sound out of complete videos (what TikTok serves).
  *
  * Compressed samples are copied byte for byte, so neither picture nor sound loses any quality.
  * The index is written before the media data, which lets every gallery and player open the file at once.
@@ -27,6 +28,9 @@ object Mp4Joiner {
             tracks.forEach { it.close() }
         }
     }
+
+    /** Writes only the sound of a complete video. */
+    fun extractSound(input: File, output: File) = Track(input, 1, "soun").use { write(listOf(it), output) }
 
     private class Box(val type: String, val start: Int, val body: Int, val end: Int)
 
@@ -57,7 +61,7 @@ object Mp4Joiner {
 
     private class Chunk(val track: Track, val first: Int, val count: Int, val timeSec: Double)
 
-    private class Track(file: File, val id: Int) : Closeable {
+    private class Track(file: File, val id: Int, kind: String? = null) : Closeable {
         val source = RandomAccessFile(file, "r")
         val offsets = Longs(); val sizes = Longs(); val durations = Longs(); val shifts = Longs(); val sync = Longs()
         private val moov: ByteBuffer
@@ -100,14 +104,16 @@ object Mp4Joiner {
                 }
                 moov = header ?: throw IOException("MP4 file has no index")
                 val top = boxes(moov, 8, moov.capacity())
-                val trak = top.filter { it.type == "trak" }.singleOrNull()
-                    ?: throw IOException("Expected exactly one track")
+                val traks = top.filter { it.type == "trak" }
+                val trak = (if (kind == null) traks.singleOrNull() else traks.firstOrNull { handler(it) == kind })
+                    ?: throw IOException(if (kind == null) "Expected exactly one track" else "This video has no sound")
                 val inTrak = boxes(moov, trak.body, trak.end)
                 val mdia = inTrak.need("mdia").let { boxes(moov, it.body, it.end) }
                 val minf = mdia.need("minf").let { boxes(moov, it.body, it.end) }
                 val stbl = minf.need("stbl").let { boxes(moov, it.body, it.end) }
                 tkhd = bytes(inTrak.need("tkhd"))
                 mdhd = bytes(mdia.need("mdhd"))
+                val sourceId = ByteBuffer.wrap(tkhd).getInt(if (tkhd[8].toInt() == 1) 28 else 20)
                 timescale = ByteBuffer.wrap(mdhd).let { it.getInt(if (mdhd[8].toInt() == 1) 28 else 20) }.toLong() and 0xffffffffL
                 if (timescale == 0L) throw IOException("Damaged MP4 file")
                 copiedMdia = bytes(mdia.need("hdlr"))
@@ -116,13 +122,14 @@ object Mp4Joiner {
                 elst = inTrak.firstOrNull { it.type == "edts" }
                     ?.let { e -> boxes(moov, e.body, e.end).firstOrNull { it.type == "elst" } }?.let(::bytes)
                 top.firstOrNull { it.type == "mvex" }
-                    ?.let { m -> boxes(moov, m.body, m.end).firstOrNull { it.type == "trex" } }
+                    ?.let { m -> boxes(moov, m.body, m.end).firstOrNull { it.type == "trex" && moov.getInt(it.body + 4) == sourceId } }
                     ?.let {
                         defDuration = moov.uint(it.body + 12)
                         defSize = moov.uint(it.body + 16)
                         defFlags = moov.getInt(it.body + 20)
                     }
-                moofs.forEach { (at, b) -> readFragment(at, b, length) }
+                readTable(stbl, length)
+                moofs.forEach { (at, b) -> readFragment(at, b, length, sourceId) }
                 if (sizes.size == 0) throw IOException("MP4 file has no samples")
             } catch (e: Throwable) {
                 source.close()
@@ -133,10 +140,68 @@ object Mp4Joiner {
         private fun bytes(b: Box) = moov.array().copyOfRange(b.start, b.end)
         private fun ByteBuffer.uint(at: Int) = getInt(at).toLong() and 0xffffffffL
 
-        private fun readFragment(moofAt: Long, b: ByteBuffer, fileLength: Long) {
+        private fun handler(trak: Box): String {
+            val hdlr = boxes(moov, trak.body, trak.end).need("mdia").let { boxes(moov, it.body, it.end) }.need("hdlr")
+            return String(ByteArray(4) { moov.get(hdlr.body + 8 + it) }, Charsets.ISO_8859_1)
+        }
+
+        /** Reads the sample table of an ordinary (not fragmented) file. */
+        private fun readTable(stbl: List<Box>, fileLength: Long) {
+            fun find(type: String) = stbl.firstOrNull { it.type == type }
+            val stsz = find("stsz") ?: return
+            val fixed = moov.uint(stsz.body + 4)
+            val count = moov.getInt(stsz.body + 8)
+            if (count == 0) return
+            for (i in 0 until count) sizes.add(if (fixed != 0L) fixed else moov.uint(stsz.body + 12 + 4 * i))
+
+            fun spread(type: String, into: Longs, signed: Boolean) = find(type)?.let { b ->
+                for (e in 0 until moov.getInt(b.body + 4)) {
+                    val p = b.body + 8 + 8 * e
+                    val value = if (signed) moov.getInt(p + 4).toLong() else moov.uint(p + 4)
+                    repeat(minOf(moov.getInt(p), count - into.size)) { into.add(value) }
+                }
+            }
+            spread("stts", durations, false)
+            spread("ctts", shifts, true)
+            while (shifts.size < count) shifts.add(0)
+            if (durations.size != count) throw IOException("Damaged MP4 file")
+
+            val stss = find("stss")
+            repeat(count) { sync.add(if (stss == null) 1 else 0) }
+            if (stss != null) for (e in 0 until moov.getInt(stss.body + 4)) {
+                val n = moov.getInt(stss.body + 8 + 4 * e) - 1
+                if (n in 0 until count) sync.a[n] = 1
+            }
+
+            val wide = find("co64")
+            val stco = wide ?: stbl.need("stco")
+            val stsc = stbl.need("stsc")
+            val runs = moov.getInt(stsc.body + 4)
+            var run = 0
+            for (chunk in 0 until moov.getInt(stco.body + 4)) {
+                while (run + 1 < runs && moov.getInt(stsc.body + 8 + 12 * (run + 1)) <= chunk + 1) run++
+                var at = if (wide != null) moov.getLong(stco.body + 8 + 8 * chunk) else moov.uint(stco.body + 8 + 4 * chunk)
+                repeat(moov.getInt(stsc.body + 12 + 12 * run)) {
+                    if (offsets.size < count) {
+                        val size = sizes[offsets.size]
+                        if (at + size > fileLength) throw IOException("Download is incomplete")
+                        offsets.add(at)
+                        at += size
+                    }
+                }
+            }
+            if (offsets.size != count) throw IOException("Damaged MP4 file")
+            for (i in 0 until count) {
+                shownUntil = maxOf(shownUntil, mediaDuration + shifts[i] + durations[i])
+                mediaDuration += durations[i]
+            }
+        }
+
+        private fun readFragment(moofAt: Long, b: ByteBuffer, fileLength: Long, sourceId: Int) {
             for (traf in boxes(b, 8, b.capacity()).filter { it.type == "traf" }) {
                 val inTraf = boxes(b, traf.body, traf.end)
                 val tfhd = inTraf.need("tfhd")
+                if (b.getInt(tfhd.body + 4) != sourceId) continue
                 val tf = b.getInt(tfhd.body)
                 var p = tfhd.body + 8
                 var base = moofAt

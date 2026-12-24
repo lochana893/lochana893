@@ -11,8 +11,8 @@ android {
         applicationId = "com.lochana.reelsaver"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     // Release builds are signed with the key named in these variables, or the debug key without them.
     val keystore = System.getenv("REELSAVER_KEYSTORE")

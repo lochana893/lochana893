@@ -10,8 +10,9 @@ object ReelExtractor {
 
     fun load(sharedText: String): Reel {
         val link = Links.find(sharedText)
-            ?: throw ReelException(Failure.BAD_LINK, "No Facebook link found")
+            ?: throw ReelException(Failure.BAD_LINK, "No Facebook or TikTok link found")
         try {
+            if (Links.isTikTok(link)) return TikTokExtractor.load(link)
             val first = Http.page(link)
             parse(first)?.let { return probe(it) }
 
@@ -41,7 +42,7 @@ object ReelExtractor {
         } ?: return null
 
         val manifest = d.text("dash_manifest_xml_string")?.let(::parseDash) ?: Manifest(0.0, emptyList(), null)
-        val videos = pickBest(manifest.videos).toMutableList()
+        val videos = Ranking.pickBest(manifest.videos).toMutableList()
         if (videos.none { it.codec == Codec.H264 }) {
             // Ready-made files are always H.264, which plays and shares everywhere.
             d.text("browser_native_hd_url")?.let { videos += readyMade(it, "HD") }
@@ -53,19 +54,10 @@ object ReelExtractor {
             title = title(html),
             thumbnailUrl = meta(html, "og:image")?.takeIf(Links::isMedia),
             durationSec = manifest.durationSec,
-            videos = videos.sortedWith(bestFirst),
+            videos = videos.sortedWith(Ranking.bestFirst),
             audio = manifest.audio,
         )
     }
-
-    // Bigger picture first; at the same size prefer the codec that plays everywhere.
-    private val bestFirst = compareByDescending<VideoOption> { it.quality }
-        .thenBy { it.codec != Codec.H264 }
-        .thenByDescending { it.bitrate }
-
-    /** Facebook may list one size at many bitrates; keep the best of each size and codec. */
-    private fun pickBest(all: List<VideoOption>) =
-        all.groupBy { it.quality to it.codec }.map { (_, same) -> same.maxBy { it.bitrate } }
 
     private fun readyMade(url: String, label: String) =
         VideoOption(url, 0, 0, Codec.H264, 0, 0, separateAudio = false, fallbackLabel = label)
@@ -78,7 +70,7 @@ object ReelExtractor {
             val (w, h) = pictureSize(bytes) ?: (0 to 0)
             v.copy(width = w, height = h, sizeBytes = maxOf(total, 0))
         }
-        return reel.copy(videos = probed.sortedWith(bestFirst))
+        return reel.copy(videos = probed.sortedWith(Ranking.bestFirst))
     }
 
     internal fun pictureSize(bytes: ByteArray): Pair<Int, Int>? {

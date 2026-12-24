@@ -81,15 +81,16 @@ class DownloadService : Service() {
                 if (now - lastShown > 250) {
                     lastShown = now
                     mutableState.value = DownloadState.Running(done, total)
-                    notifications.notify(RUNNING, notification("Downloading reel", done, total))
+                    notifications.notify(RUNNING, notification("Downloading", done, total))
                 }
             }
-            val parts = listOfNotNull(request.video?.url, request.audio?.url).mapIndexed { i, url ->
-                File(dir, "part$i.mp4").also { Http.download(url, it, onBytes) }
-            }
+            val parts = listOfNotNull(request.video?.url, request.audio?.url).mapIndexed { i, _ -> File(dir, "part$i.mp4") }
+            Http.download(listOfNotNull(request.video?.url, request.audio?.url).zip(parts), reel.headers, onBytes)
             mutableState.value = DownloadState.Saving
             val ready = if (request.video?.separateAudio == false) parts.single()
-            else File(dir, "joined.mp4").also { Mp4Joiner.join(parts, it) }
+            else File(dir, "joined.mp4").also {
+                if (request.audio?.insideVideo == true) Mp4Joiner.extractSound(parts.single(), it) else Mp4Joiner.join(parts, it)
+            }
             if (cancelled) throw CancellationException()
 
             val mime = if (request.video != null) "video/mp4" else "audio/mp4"
