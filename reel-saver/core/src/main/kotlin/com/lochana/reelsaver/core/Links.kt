@@ -3,7 +3,7 @@ package com.lochana.reelsaver.core
 import java.net.URI
 
 object Links {
-    private val urlInText = Regex("""(?:https?://)?(?:[\w-]+\.)*(?:facebook\.com|fb\.watch|fb\.com|tiktok\.com)/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val urlInText = Regex("""(?:https?://)?(?:[\w-]+\.)*(?:facebook\.com|fb\.watch|fb\.com|tiktok\.com|youtube\.com|youtu\.be)/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
     private val idPatterns = listOf(
         Regex("""/reels?/(\d{6,})"""),
         Regex("""/videos/(?:[^/?#]+/)?(\d{6,})"""),
@@ -12,7 +12,7 @@ object Links {
         Regex("""[?&]video_id=(\d{6,})"""),
     )
 
-    /** Finds the Facebook or TikTok link inside whatever the user pasted or another app shared. */
+    /** Finds the supported link inside whatever the user pasted or another app shared. */
     fun find(text: String): String? {
         val raw = urlInText.find(text)?.value?.trimEnd('.', ',', ')', '!') ?: return null
         val url = "https://" + raw.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
@@ -23,10 +23,21 @@ object Links {
 
     fun isFacebook(url: String) = hostIs(url, "facebook.com", "fb.watch", "fb.com")
     fun isTikTok(url: String) = hostIs(url, "tiktok.com")
-    fun isSupported(url: String) = isFacebook(url) || isTikTok(url)
+    fun isSupported(url: String) = isFacebook(url) || isTikTok(url) || isYouTube(url)
+    fun isYouTube(url: String) = hostIs(url, "youtube.com", "youtu.be")
+
+    private val youTubePatterns = listOf(
+        Regex("""youtu\.be/([\w-]{11})(?![\w-])""", RegexOption.IGNORE_CASE),
+        Regex("""/(?:shorts|live|embed|v)/([\w-]{11})(?![\w-])"""),
+        Regex("""[?&]v=([\w-]{11})(?![\w-])"""),
+    )
+    fun youTubeId(url: String): String? =
+        if (isYouTube(url)) youTubePatterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) } else null
+
     fun isMedia(url: String) = hostIs(
         url, "fbcdn.net", "facebook.com",
         "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktokv.us", "tiktokv.eu",
+        "googlevideo.com", "ytimg.com",
     )
 
     private fun hostIs(url: String, vararg domains: String): Boolean {

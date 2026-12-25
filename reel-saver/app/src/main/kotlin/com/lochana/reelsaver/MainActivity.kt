@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lochana.reelsaver.core.Links
 import com.lochana.reelsaver.core.Reel
 import com.lochana.reelsaver.core.VideoOption
 import java.util.Locale
@@ -186,7 +187,7 @@ private fun Screen(
                 value = ui.link,
                 onValueChange = model::setLink,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Facebook or TikTok link") },
+                label = { Text("Video link") },
                 singleLine = true,
                 enabled = !busy,
                 isError = ui.error != null,
@@ -208,14 +209,14 @@ private fun Screen(
             when {
                 ui.loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                    Text("Finding the video…")
+                    Text(if (Links.isYouTube(ui.link)) "Finding the video. YouTube can take up to a minute…" else "Finding the video…")
                 }
                 reel != null -> {
                     Header(reel, ui)
                     Qualities(reel, ui.selected, !busy, model)
                 }
                 else -> Text(
-                    "In Facebook or TikTok, open a video, tap Share and choose Reel Saver. Or copy the link and tap Paste link.",
+                    "In Facebook, TikTok or YouTube, open a video, tap Share and choose Reel Saver. Or copy the link and tap Paste link.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -260,8 +261,8 @@ private fun Qualities(reel: Reel, selected: VideoOption?, enabled: Boolean, mode
         }
         val sound = when {
             reel.audio?.insideVideo == true -> "Saved without the TikTok watermark, with the original sound. A logo that was already in the uploaded video stays."
-            reel.audio != null -> "Every quality includes the best sound Facebook has for this reel (${kbps(reel.audio!!.bitrate)} AAC), copied without any loss."
-            reel.videos.any { it.separateAudio } -> "This reel has no sound."
+            reel.audio != null -> "Every quality includes the best sound available for this video (${kbps(reel.audio!!.bitrate)} AAC), copied without any loss."
+            reel.videos.any { it.separateAudio } -> "This video has no sound."
             else -> null
         }
         sound?.let {

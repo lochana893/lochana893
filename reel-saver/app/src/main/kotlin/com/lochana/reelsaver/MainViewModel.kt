@@ -1,9 +1,10 @@
 package com.lochana.reelsaver
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaCodecList
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lochana.reelsaver.core.Codec
 import com.lochana.reelsaver.core.Failure
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 data class UiState(
@@ -31,7 +33,7 @@ data class UiState(
     val selected: VideoOption? = null,
 )
 
-class MainViewModel : ViewModel() {
+class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val ui = MutableStateFlow(UiState())
     private var job: Job? = null
 
@@ -57,7 +59,7 @@ class MainViewModel : ViewModel() {
     fun open(text: String) {
         val link = Links.find(text)
         if (link == null) {
-            ui.update { it.copy(link = text.trim().take(500), error = "That doesn't look like a Facebook or TikTok link.") }
+            ui.update { it.copy(link = text.trim().take(500), error = "That doesn't look like a Facebook, TikTok or YouTube video link.") }
             return
         }
         job?.cancel()
@@ -65,8 +67,12 @@ class MainViewModel : ViewModel() {
         ui.value = UiState(link = link, loading = true)
         job = viewModelScope.launch {
             try {
-                val reel = withContext(Dispatchers.IO) { ReelExtractor.load(link) }
-                val best = reel.videos.firstOrNull(::canPlay) ?: reel.videos.first()
+                val reel = runInterruptible(Dispatchers.IO) {
+                    if (Links.isYouTube(link)) YouTube.load(app, link) else ReelExtractor.load(link)
+                }
+                // H.264 plays smoothly and shares everywhere; go beyond it only if it comes in a poor size.
+                val best = reel.videos.firstOrNull { it.codec == Codec.H264 && it.quality >= 720 }
+                    ?: reel.videos.firstOrNull(::canPlay) ?: reel.videos.first()
                 ui.value = UiState(link = link, reel = reel, selected = best)
                 val picture = withContext(Dispatchers.IO) {
                     reel.thumbnailUrl?.let { url ->
@@ -83,11 +89,14 @@ class MainViewModel : ViewModel() {
     }
 
     private fun message(e: Exception) = when ((e as? ReelException)?.failure) {
-        Failure.BAD_LINK -> "That doesn't look like a Facebook or TikTok link."
+        Failure.BAD_LINK -> "That doesn't look like a Facebook, TikTok or YouTube video link."
         Failure.NOT_FOUND -> "This video was not found. It may have been deleted."
         Failure.NOT_PUBLIC -> "No public video found at this link. Private and friends-only videos can't be downloaded."
         Failure.PHOTOS -> "This is a photo post. Only videos can be downloaded."
-        Failure.BLOCKED -> "TikTok didn't send the video. Wait a moment and try again."
+        Failure.BLOCKED -> "The site didn't send the video. Wait a few minutes and try again."
+        Failure.LIVE -> "Live videos can't be downloaded. Try again after the stream has ended."
+        Failure.AGE -> "This video is age-restricted and needs a sign-in, so it can't be downloaded."
+        Failure.STORAGE -> "Not enough free space. Free up about 200 MB and try again."
         Failure.NETWORK -> "Couldn't load the video. Check your internet connection and try again."
         null -> "Something went wrong. Please try again."
     }

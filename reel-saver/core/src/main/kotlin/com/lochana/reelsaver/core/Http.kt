@@ -102,6 +102,8 @@ object Http {
 
     private const val CONNECTIONS = 6
     private const val MIN_PIECE = 512 * 1024L
+    /** YouTube slows down requests for more than about 10 MB. */
+    private const val MAX_PIECE = 8 * 1024 * 1024L
 
     /**
      * Downloads all [files] together, each split into pieces over several connections, because these
@@ -123,7 +125,7 @@ object Http {
             files.forEachIndexed { i, (url, dest) ->
                 val total = sizes[i]
                 RandomAccessFile(dest, "rw").use { it.setLength(maxOf(total, 0)) }
-                val pieces = if (total <= 0) 1 else (total / MIN_PIECE).coerceIn(1, CONNECTIONS.toLong())
+                val pieces = if (total <= 0) 1 else maxOf((total / MIN_PIECE).coerceIn(1, CONNECTIONS.toLong()), (total + MAX_PIECE - 1) / MAX_PIECE)
                 for (p in 0 until pieces) {
                     val from = if (total <= 0) 0 else total * p / pieces
                     val to = if (total <= 0) -1 else total * (p + 1) / pieces

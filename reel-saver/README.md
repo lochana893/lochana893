@@ -1,6 +1,6 @@
 # Reel Saver
 
-Android app (7.0+) that saves public Facebook reels and TikTok videos to the phone.
+Android app (7.0+) that saves public Facebook reels, TikTok videos and YouTube videos to the phone.
 
 - Share a video to the app, or paste its link.
 - Pick a quality, or save only the sound (M4A).
@@ -31,4 +31,10 @@ To test against Facebook itself:
 - `app`: screens, the download service, and saving to the gallery.
 
 If Facebook changes its pages, the code to fix is `ReelExtractor.kt`; for TikTok it is
-`TikTokExtractor.kt`.
+`TikTokExtractor.kt`. YouTube is handled by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app updates by itself;
+`tools/update-ytdlp.sh` refreshes the copy bundled with new installs.
+
+## License
+
+GPL-3.0, because the YouTube part uses the GPL-licensed
+[youtubedl-android](https://github.com/yausername/youtubedl-android). See `LICENSE`.

@@ -124,10 +124,64 @@ class CoreTest {
         assertNull(TikTokExtractor.parse(Page("https://www.tiktok.com/@a/video/1", "<html>Please wait</html>")))
     }
 
+    @Test fun readsYouTubeIds() {
+        for (u in listOf("https://youtu.be/dQw4w9WgXcQ?si=x", "https://www.youtube.com/watch?app=d&v=dQw4w9WgXcQ&list=PL1",
+            "https://youtube.com/shorts/dQw4w9WgXcQ?feature=share", "https://m.youtube.com/live/dQw4w9WgXcQ")) {
+            assertEquals("dQw4w9WgXcQ", Links.youTubeId(Links.find("see $u")!!))
+        }
+        assertNull(Links.youTubeId("https://www.youtube.com/@channel"))
+        assertNull(Links.youTubeId("https://evil.net/watch?v=dQw4w9WgXcQ"))
+    }
+
+    private fun format(id: String, extra: String) =
+        """{"format_id":"$id","protocol":"https","url":"https://r1---sn-a.googlevideo.com/$id","http_headers":{"User-Agent":"UA"},$extra}"""
+
+    @Test fun choosesYouTubeStreams() {
+        fun video(id: String, codec: String, w: Int, h: Int, note: String, range: String = "SDR") = format(id,
+            """"ext":"mp4","vcodec":"$codec","acodec":"none","width":$w,"height":$h,"format_note":"$note","tbr":1000,"filesize":500,"dynamic_range":"$range"""")
+        fun sound(id: String, abr: Double, pref: Int) = format(id,
+            """"ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":$abr,"language_preference":$pref,"filesize":70""")
+        val r = YouTubeInfo.parse("""{"id":"dQw4w9WgXcQ","title":"T","duration":10,"live_status":"not_live","formats":[
+            ${format("sb", """"ext":"mhtml","vcodec":"none","acodec":"none"""")},
+            ${format("18", """"ext":"mp4","vcodec":"avc1.4","acodec":"mp4a.40.2","width":640,"height":360""")},
+            ${format("248", """"ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":800""")},
+            ${video("137", "avc1.64", 1920, 800, "1080p")},${video("399", "av01.0", 1920, 800, "1080p")},
+            ${video("400", "av01.0", 2560, 1066, "1440p")},${video("701", "av01.0", 3840, 1600, "2160p HDR", "HDR10")},${video("136", "avc1.4d", 1280, 534, "720p")},
+            ${sound("139", 48.0, 10)},${sound("140", 129.5, 10)},${sound("140-drc", 130.0, 10)},${sound("140-1", 131.0, -1)},
+            ${format("258", """"ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":384,"language_preference":10,"audio_channels":6""")}]}""")
+        assertEquals(listOf("1440p" to Codec.AV1, "1080p" to Codec.H264, "720p" to Codec.H264), r.videos.map { it.label to it.codec })
+        assertTrue(r.audio!!.url.endsWith("/140"))
+        assertEquals(129_500, r.audio!!.bitrate)
+        assertEquals(570, r.totalSize(r.videos[0]))
+        assertEquals("UA", r.headers["User-Agent"])
+    }
+
+    @Test fun explainsYouTubeFailures() {
+        assertEquals(Failure.BLOCKED, YouTubeInfo.failure("ERROR: Sign in to confirm you’re not a bot."))
+        assertEquals(Failure.AGE, YouTubeInfo.failure("ERROR: Sign in to confirm your age."))
+        assertEquals(Failure.NOT_PUBLIC, YouTubeInfo.failure("ERROR: Private video. Sign in if you've been granted access"))
+        assertEquals(Failure.NOT_FOUND, YouTubeInfo.failure("ERROR: Video unavailable"))
+        assertThrows(ReelException::class.java) { YouTubeInfo.parse("""{"live_status":"is_live"}""") }
+    }
+
     @Test fun refusesTruncatedDownload() {
         val cut = temp(".mp4")
         cut.writeBytes(resource("video.mp4").readBytes().let { it.copyOf(it.size - 500) })
         assertThrows(java.io.IOException::class.java) { Mp4Joiner.join(listOf(cut), temp(".mp4")) }
+    }
+
+    /** Checks saved `yt-dlp --dump-json` output; runs only when YT_JSON (a file) is set. With REEL_OUT it downloads too. */
+    @Test fun handlesRealYouTubeData() {
+        val file = System.getenv("YT_JSON")
+        assumeTrue(file != null)
+        val r = YouTubeInfo.parse(File(file!!).readText())
+        println("${r.id} '${r.title}' ${r.durationSec}s audio=${r.audio?.bitrate} headers=${r.headers.keys}")
+        r.videos.forEach { println("   ${it.label} ${it.codec} ${it.bitrate} ${r.totalSize(it)}") }
+        val dir = File(System.getenv("REEL_OUT") ?: return).apply { mkdirs() }
+        val v = File(dir, "${r.id}.v.mp4"); val a = File(dir, "${r.id}.a.mp4")
+        Http.download(listOf(r.videos.first().url to v, r.audio!!.url to a), r.headers) {}
+        Mp4Joiner.join(listOf(v, a), File(dir, "${r.id}.mp4"))
+        Mp4Joiner.join(listOf(a), File(dir, "${r.id}.m4a"))
     }
 
     /** Talks to Facebook; runs only when REEL_URLS (space separated) and REEL_OUT are set. */

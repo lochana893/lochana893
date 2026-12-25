@@ -1,0 +1,67 @@
+package com.lochana.reelsaver
+
+import android.content.Context
+import com.lochana.reelsaver.core.Failure
+import com.lochana.reelsaver.core.Links
+import com.lochana.reelsaver.core.Reel
+import com.lochana.reelsaver.core.ReelException
+import com.lochana.reelsaver.core.YouTubeInfo
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONException
+
+/** Looks up YouTube videos with yt-dlp, which keeps up with YouTube's frequent changes. */
+object YouTube {
+    private const val DAY = 24 * 60 * 60 * 1000L
+
+    @Synchronized
+    fun load(context: Context, link: String): Reel {
+        // Only the id is passed on, so a pasted link can't pull in playlists or extra options.
+        val id = Links.youTubeId(link) ?: throw ReelException(Failure.BAD_LINK, "No video in this link")
+        try {
+            YoutubeDL.init(context)
+        } catch (e: YoutubeDLException) {
+            throw ReelException(Failure.STORAGE, "Could not unpack the YouTube tools", e)
+        }
+        return try {
+            look(id).also { if (updateAge(context) > 7 * DAY) update(context) }
+        } catch (e: ReelException) {
+            // Most sudden failures mean YouTube changed something and a newer yt-dlp already copes.
+            val mayBeOutdated = e.failure == Failure.BLOCKED || e.failure == Failure.NOT_FOUND
+            if (!mayBeOutdated || updateAge(context) < DAY / 4 || !update(context)) throw e
+            look(id)
+        }
+    }
+
+    private fun look(id: String): Reel {
+        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id")
+            .addOption("--dump-json").addOption("--no-playlist").addOption("--no-warnings")
+            .addOption("--socket-timeout", "20")
+        val out = try {
+            YoutubeDL.execute(request).out
+        } catch (e: YoutubeDLException) {
+            val text = e.message.orEmpty()
+            throw ReelException(YouTubeInfo.failure(text), text.take(300), e)
+        }
+        val json = out.lineSequence().firstOrNull { it.startsWith("{") }
+            ?: throw ReelException(Failure.BLOCKED, "YouTube sent no data")
+        return try {
+            YouTubeInfo.parse(json)
+        } catch (e: JSONException) {
+            throw ReelException(Failure.BLOCKED, "YouTube sent unexpected data", e)
+        }
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences("youtube", Context.MODE_PRIVATE)
+    private fun updateAge(context: Context) = System.currentTimeMillis() - prefs(context).getLong("checked", 0)
+
+    /** True when a newer version was installed. */
+    private fun update(context: Context): Boolean = try {
+        val done = YoutubeDL.updateYoutubeDL(context) == YoutubeDL.UpdateStatus.DONE
+        prefs(context).edit().putLong("checked", System.currentTimeMillis()).apply()
+        done
+    } catch (e: YoutubeDLException) {
+        false
+    }
+}

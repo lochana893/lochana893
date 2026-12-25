@@ -33,9 +33,10 @@ data class VideoOption(
     val sizeBytes: Long,
     val separateAudio: Boolean,
     val fallbackLabel: String = "Video",
+    val namedQuality: Int = 0,
 ) {
     /** Short side, which is what people mean by "720p" for portrait and landscape alike. */
-    val quality: Int get() = minOf(width, height)
+    val quality: Int get() = if (namedQuality > 0) namedQuality else minOf(width, height)
     val label: String get() = if (quality > 0) "${quality}p" else fallbackLabel
 }
 
@@ -66,6 +67,6 @@ internal object Ranking {
         all.groupBy { it.quality to it.codec }.map { (_, same) -> same.maxBy { it.bitrate } }
 }
 
-enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, BLOCKED, NETWORK }
+enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, LIVE, AGE, BLOCKED, STORAGE, NETWORK }
 
 class ReelException(val failure: Failure, message: String, cause: Throwable? = null) : Exception(message, cause)
