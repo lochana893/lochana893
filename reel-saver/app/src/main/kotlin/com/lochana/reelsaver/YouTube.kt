@@ -34,10 +34,24 @@ object YouTube {
         }
     }
 
-    private fun look(id: String): Reel {
+    /**
+     * YouTube's usual player makes yt-dlp run heavy JavaScript, which is slow on a phone. This client
+     * needs none and offers the same streams, so the slow way is only the fallback.
+     */
+    private const val QUICK = "youtube:player_client=visionos;skip=hls,dash,translated_subs"
+
+    private fun look(id: String): Reel = try {
+        look(id, QUICK)
+    } catch (e: ReelException) {
+        if (e.failure != Failure.BLOCKED && e.failure != Failure.NOT_FOUND) throw e
+        look(id, "youtube:skip=hls,dash,translated_subs")
+    }
+
+    private fun look(id: String, extractorArgs: String): Reel {
         val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id")
             .addOption("--dump-json").addOption("--no-playlist").addOption("--no-warnings")
             .addOption("--socket-timeout", "20")
+            .addOption("--extractor-args", extractorArgs)
         val out = try {
             YoutubeDL.execute(request).out
         } catch (e: YoutubeDLException) {
