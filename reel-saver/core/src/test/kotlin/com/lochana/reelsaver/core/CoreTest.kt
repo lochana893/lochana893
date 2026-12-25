@@ -19,6 +19,30 @@ class CoreTest {
         assertNull(Links.find("hello"))
     }
 
+    @Test fun findsEveryLinkOnce() {
+        val text = "a https://www.facebook.com/reel/123456789/?s=1 https://m.facebook.com/reel/123456789 b\nhttps://vt.tiktok.com/ZSabc/?x=1 https://example.com/1"
+        assertEquals(listOf("https://www.facebook.com/reel/123456789/?s=1", "https://vt.tiktok.com/ZSabc/?x=1"), Links.findAll(text))
+        assertEquals("123456789", Links.key("https://www.facebook.com/reel/123456789/?s=1"))
+        assertEquals(Links.key("https://vt.tiktok.com/ZSabc"), Links.key("https://vt.tiktok.com/ZSabc/?x=1"))
+        assertNotEquals(Links.key("https://m.facebook.com/story.php?story_fbid=a1&id=2"), Links.key("https://m.facebook.com/story.php?story_fbid=b1&id=2"))
+        assertEquals(Links.key("https://youtu.be/dQw4w9WgXcQ?si=1"), Links.key("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+    }
+
+    @Test fun picksQualityForAutomaticDownloads() {
+        fun v(q: Int, c: Codec) = VideoOption("u", q, q * 2, c, 1, 1, true)
+        fun reel(vararg v: VideoOption, sound: Boolean = true) =
+            Reel("1", "t", null, 1.0, v.toList(), if (sound) AudioTrack("a", 1, 1) else null)
+        val r = reel(v(2160, Codec.AV1), v(1080, Codec.H264), v(360, Codec.H264), v(144, Codec.H264))
+        assertEquals(1080, Choice.pick(r, Choice.BEST) { true }!!.quality)
+        assertEquals(360, Choice.pick(r, Choice.SMALL) { true }!!.quality)
+        assertNull(Choice.pick(r, Choice.SOUND) { true })
+        assertEquals(2160, Choice.pick(r, Choice.exactly(r.videos[0])) { true }!!.quality)
+        assertEquals(1080, Choice.pick(reel(v(1080, Codec.HEVC), v(576, Codec.H264)), Choice.BEST) { true }!!.quality)
+        assertEquals(576, Choice.pick(reel(v(1080, Codec.HEVC), v(576, Codec.H264)), Choice.BEST) { it.codec == Codec.H264 }!!.quality)
+        assertEquals(240, Choice.pick(reel(v(240, Codec.H264)), Choice.SMALL) { true }!!.quality)
+        assertThrows(ReelException::class.java) { Choice.pick(reel(v(240, Codec.H264), sound = false), Choice.SOUND) { true } }
+    }
+
     @Test fun rejectsLookalikeHosts() {
         assertFalse(Links.isFacebook("https://notfacebook.com/reel/1"))
         assertFalse(Links.isFacebook("https://facebook.com.evil.net/reel/1"))

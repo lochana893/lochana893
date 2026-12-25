@@ -13,11 +13,16 @@ object Links {
     )
 
     /** Finds the supported link inside whatever the user pasted or another app shared. */
-    fun find(text: String): String? {
-        val raw = urlInText.find(text)?.value?.trimEnd('.', ',', ')', '!') ?: return null
-        val url = "https://" + raw.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
-        return url.takeIf(::isSupported)
-    }
+    fun find(text: String): String? = findAll(text).firstOrNull()
+
+    fun findAll(text: String): List<String> = urlInText.findAll(text).map { m ->
+        "https://" + m.value.trimEnd('.', ',', ')', '!').replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+    }.filter(::isSupported).distinctBy(::key).toList()
+
+    /** The same for every link to one video, as far as the link itself tells. */
+    fun key(link: String): String = youTubeId(link) ?: videoId(link)
+        // In story.php?story_fbid=… the query names the video; in short links it is only tracking.
+        ?: (if (".php" in link) link else link.substringBefore('?')).substringBefore('#').trimEnd('/').substringAfter("://")
 
     fun videoId(url: String): String? = idPatterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
 

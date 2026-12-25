@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /** Puts finished files where the phone's gallery and music apps look for them. */
 object Gallery {
-    private const val FOLDER = "ReelSaver"
+    const val FOLDER = "ReelSaver"
 
     fun save(context: Context, file: File, name: String, mime: String): Uri {
         val video = mime.startsWith("video")

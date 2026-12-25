@@ -67,6 +67,6 @@ internal object Ranking {
         all.groupBy { it.quality to it.codec }.map { (_, same) -> same.maxBy { it.bitrate } }
 }
 
-enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, LIVE, AGE, BLOCKED, STORAGE, NETWORK }
+enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, LIVE, AGE, SILENT, BLOCKED, STORAGE, NETWORK }
 
 class ReelException(val failure: Failure, message: String, cause: Throwable? = null) : Exception(message, cause)

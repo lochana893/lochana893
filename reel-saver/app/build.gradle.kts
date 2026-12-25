@@ -11,8 +11,8 @@ android {
         applicationId = "com.lochana.reelsaver"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         // Phones only by default; -Pabis=x86_64 builds for an emulator.
         ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a,armeabi-v7a").split(",") }
     }

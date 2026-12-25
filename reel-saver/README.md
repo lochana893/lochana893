@@ -3,7 +3,9 @@
 Android app (7.0+) that saves public Facebook reels, TikTok videos and YouTube videos to the phone.
 
 - Share a video to the app, or paste its link.
-- Pick a quality, or save only the sound (M4A).
+- Downloads copied links by itself, one after another, and keeps a list of past downloads.
+- Tap links in the keyboard's clipboard to queue several. Android lets an app read only the last copied text, and only while it is open.
+- Or pick a quality, or save only the sound (M4A).
 - Saves the clean TikTok stream, without the added watermark. Logos already in an uploaded video stay.
 - Downloads over several connections at once.
 - Uses the highest-bitrate sound Facebook offers for the reel.

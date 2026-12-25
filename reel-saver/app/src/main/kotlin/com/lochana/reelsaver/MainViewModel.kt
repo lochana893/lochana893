@@ -1,18 +1,15 @@
 package com.lochana.reelsaver
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaCodecList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.lochana.reelsaver.core.Codec
-import com.lochana.reelsaver.core.Failure
+import com.lochana.reelsaver.core.Choice
 import com.lochana.reelsaver.core.Http
 import com.lochana.reelsaver.core.Links
 import com.lochana.reelsaver.core.Reel
-import com.lochana.reelsaver.core.ReelException
-import com.lochana.reelsaver.core.ReelExtractor
 import com.lochana.reelsaver.core.VideoOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,9 +21,15 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 data class UiState(
-    val link: String = "",
+    val auto: Boolean = true,
+    /** The quality used for automatic downloads. */
+    val want: String = Choice.BEST,
+    val text: String = "",
+    /** Good or bad news about the links just added. */
+    val message: String? = null,
+    val isError: Boolean = false,
     val loading: Boolean = false,
-    val error: String? = null,
+    val link: String = "",
     val reel: Reel? = null,
     val thumbnail: Bitmap? = null,
     /** Null means "sound only". */
@@ -34,70 +37,90 @@ data class UiState(
 )
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
-    val ui = MutableStateFlow(UiState())
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    val ui = MutableStateFlow(
+        UiState(auto = prefs.getBoolean("auto", true), want = prefs.getString("want", null) ?: Choice.BEST),
+    )
     private var job: Job? = null
 
-    private val playable: Set<Codec> by lazy {
-        val types = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
-        buildSet {
-            add(Codec.H264)
-            if ("video/hevc" in types) add(Codec.HEVC)
-            if ("video/x-vnd.on2.vp9" in types) add(Codec.VP9)
-            if ("video/av01" in types) add(Codec.AV1)
+    init { Library.open(app) }
+
+    fun setAuto(on: Boolean) {
+        prefs.edit().putBoolean("auto", on).apply()
+        job?.cancel()
+        ui.value = UiState(auto = on, want = ui.value.want)
+    }
+
+    fun setWant(want: String) {
+        prefs.edit().putString("want", want).apply()
+        ui.update { it.copy(want = want) }
+    }
+
+    fun select(v: VideoOption?) = ui.update { it.copy(selected = v) }
+
+    /** Returns true if something was added to the queue. */
+    fun type(text: String): Boolean {
+        val pasted = text.length - ui.value.text.length >= 10
+        // A link tapped in the keyboard's clipboard arrives in one go; the box then empties for the next one.
+        if (ui.value.auto && pasted && Links.findAll(text).isNotEmpty()) return add(text)
+        ui.update { it.copy(text = text, message = null) }
+        return false
+    }
+
+    fun add(text: String): Boolean {
+        val links = Links.findAll(text)
+        if (links.isEmpty()) {
+            say("That doesn't look like a Facebook, TikTok or YouTube video link.", error = true)
+            return false
         }
+        val added = links.count { Library.add(it, ui.value.want) }
+        ui.update { it.copy(text = "") }
+        say(
+            when {
+                added == 0 -> if (links.size == 1) "This video is already in your list." else "These videos are already in your list."
+                added == 1 -> "Added 1 video."
+                else -> "Added $added videos."
+            },
+        )
+        return added > 0
     }
 
-    fun canPlay(v: VideoOption) = v.codec in playable
+    private fun say(message: String, error: Boolean = false) = ui.update { it.copy(message = message, isError = error) }
 
-    fun setLink(text: String) = ui.update { it.copy(link = text, error = null) }
-    fun select(v: VideoOption?) {
-        DownloadService.clear() // Brings the Download button back after a finished download.
-        ui.update { it.copy(selected = v) }
-    }
-
-    fun open(text: String) {
+    /** Looks a video up so that the user can choose its quality. */
+    fun find(text: String) {
         val link = Links.find(text)
         if (link == null) {
-            ui.update { it.copy(link = text.trim().take(500), error = "That doesn't look like a Facebook, TikTok or YouTube video link.") }
+            say("That doesn't look like a Facebook, TikTok or YouTube video link.", error = true)
             return
         }
         job?.cancel()
-        DownloadService.clear()
-        ui.value = UiState(link = link, loading = true)
+        val base = UiState(auto = ui.value.auto, want = ui.value.want, text = link, link = link)
+        ui.value = base.copy(loading = true)
         job = viewModelScope.launch {
             try {
-                val reel = runInterruptible(Dispatchers.IO) {
-                    if (Links.isYouTube(link)) YouTube.load(app, link) else ReelExtractor.load(link)
-                }
-                // H.264 plays smoothly and shares everywhere; go beyond it only if it comes in a poor size.
-                val best = reel.videos.firstOrNull { it.codec == Codec.H264 && it.quality >= 720 }
-                    ?: reel.videos.firstOrNull(::canPlay) ?: reel.videos.first()
-                ui.value = UiState(link = link, reel = reel, selected = best)
+                val reel = runInterruptible(Dispatchers.IO) { DownloadService.find(app, link) }
+                ui.value = base.copy(reel = reel, selected = Choice.pick(reel, Choice.BEST, Playback::canPlay))
                 val picture = withContext(Dispatchers.IO) {
                     reel.thumbnailUrl?.let { url ->
-                        runCatching { Http.head(url, 3 * 1024 * 1024, reel.headers).first.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
+                        runCatching {
+                            Http.head(url, 3 * 1024 * 1024, reel.headers).first.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        }.getOrNull()
                     }
                 }
                 ui.update { if (it.reel === reel) it.copy(thumbnail = picture) else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ui.value = UiState(link = link, error = message(e))
+                ui.value = base.copy(message = explain(e), isError = true)
             }
         }
     }
 
-    private fun message(e: Exception) = when ((e as? ReelException)?.failure) {
-        Failure.BAD_LINK -> "That doesn't look like a Facebook, TikTok or YouTube video link."
-        Failure.NOT_FOUND -> "This video was not found. It may have been deleted."
-        Failure.NOT_PUBLIC -> "No public video found at this link. Private and friends-only videos can't be downloaded."
-        Failure.PHOTOS -> "This is a photo post. Only videos can be downloaded."
-        Failure.BLOCKED -> "The site didn't send the video. Wait a few minutes and try again."
-        Failure.LIVE -> "Live videos can't be downloaded. Try again after the stream has ended."
-        Failure.AGE -> "This video is age-restricted and needs a sign-in, so it can't be downloaded."
-        Failure.STORAGE -> "Not enough free space. Free up about 200 MB and try again."
-        Failure.NETWORK -> "Couldn't load the video. Check your internet connection and try again."
-        null -> "Something went wrong. Please try again."
+    fun addChosen(): Boolean {
+        val s = ui.value
+        val added = Library.add(s.link, Choice.exactly(s.selected), s.reel ?: return false)
+        say(if (added) "Added to your downloads." else "This video is already in your list in this quality.")
+        return added
     }
 }
