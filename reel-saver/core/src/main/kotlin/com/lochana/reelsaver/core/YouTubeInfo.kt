@@ -45,11 +45,46 @@ object YouTubeInfo {
         )
     }
 
+    /** The same for TikTok, whose files always contain their sound. */
+    fun parseTikTok(json: String): Reel {
+        val info = JSONObject(json)
+        val seconds = info.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
+        val list = info.optJSONArray("formats")
+        val formats = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optJSONObject(it) }.filter {
+            it.optString("protocol") == "https" && Links.isMedia(it.optString("url")) && !it.none("vcodec") && !it.none("acodec") &&
+                // The file behind TikTok's own save button carries the watermark.
+                !it.optString("format_id").startsWith("download") && !it.optString("format_note").contains("watermark", ignoreCase = true)
+        }
+        val videos = Ranking.pickBest(formats.map { it.option(seconds, separateAudio = false) }.filter { it.codec != Codec.OTHER })
+            .sortedWith(Ranking.bestFirst)
+        val best = videos.firstOrNull() ?: throw ReelException(Failure.BLOCKED, "TikTok offered no usable video")
+        val chosen = formats.first { it.optString("url") == best.url }
+        return Reel(
+            id = info.optString("id"),
+            title = info.optString("title").replace(Regex("""\s+"""), " ").trim().ifEmpty { "TikTok video" },
+            thumbnailUrl = info.optString("thumbnail").takeIf(Links::isMedia),
+            durationSec = seconds,
+            videos = videos,
+            audio = AudioTrack(best.url, 0, 0, insideVideo = true, sizeBytes = best.sizeBytes),
+            headers = buildMap {
+                put("Referer", "https://www.tiktok.com/")
+                chosen.optJSONObject("http_headers")?.optString("User-Agent")?.ifEmpty { null }?.let { put("User-Agent", it) }
+                cookies(chosen.optString("cookies")).ifEmpty { null }?.let { put("Cookie", it) }
+            },
+        )
+    }
+
+    private val cookieDetails = setOf("domain", "path", "secure", "expires", "version", "port", "httponly", "max-age", "samesite", "discard", "comment")
+
+    /** Keeps the names and values from "a=1; Domain=.x; Path=/; Secure; b=2; Domain=.x". */
+    internal fun cookies(text: String) = text.split("; ")
+        .filter { '=' in it && it.substringBefore('=').lowercase() !in cookieDetails }.joinToString("; ")
+
     /** Sorts out yt-dlp's error text. */
     fun failure(error: String): Failure = when {
         has(error, "not a bot", "HTTP Error 429", "rate-limited") -> Failure.BLOCKED
-        has(error, "confirm your age", "age-restricted", "inappropriate for some users") -> Failure.AGE
-        has(error, "Private video", "members-only", "join this channel", "requires payment", "Sign in") -> Failure.NOT_PUBLIC
+        has(error, "confirm your age", "age-restricted", "inappropriate for some users", "comfortable for some audiences") -> Failure.AGE
+        has(error, "Private video", "members-only", "join this channel", "requires payment", "Sign in", "requiring login", "log in", "private") -> Failure.NOT_PUBLIC
         has(error, "live event", "Premieres in") -> Failure.LIVE
         has(error, "Unable to download webpage", "Failed to resolve", "timed out", "Connection refused", "Network is unreachable") -> Failure.NETWORK
         has(error, "Video unavailable", "has been removed", "not available", "does not exist") -> Failure.NOT_FOUND

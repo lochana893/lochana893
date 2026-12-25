@@ -11,26 +11,28 @@ import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONException
 
-/** Looks up YouTube videos with yt-dlp, which keeps up with YouTube's frequent changes. */
-object YouTube {
+/** Looks up videos with yt-dlp, which keeps up with the sites' frequent changes. */
+object YtDlp {
     private const val DAY = 24 * 60 * 60 * 1000L
 
     @Synchronized
     fun load(context: Context, link: String): Reel {
         // Only the id is passed on, so a pasted link can't pull in playlists or extra options.
-        val id = Links.youTubeId(link) ?: throw ReelException(Failure.BAD_LINK, "No video in this link")
+        val id = if (Links.isTikTok(link)) null
+        else Links.youTubeId(link) ?: throw ReelException(Failure.BAD_LINK, "No video in this link")
+        val look = { if (id == null) lookTikTok(link) else look(id) }
         try {
             YoutubeDL.init(context)
         } catch (e: YoutubeDLException) {
-            throw ReelException(Failure.STORAGE, "Could not unpack the YouTube tools", e)
+            throw ReelException(Failure.STORAGE, "Could not unpack the video tools", e)
         }
         return try {
-            look(id).also { if (updateAge(context) > 7 * DAY) update(context) }
+            look().also { if (updateAge(context) > 7 * DAY) update(context) }
         } catch (e: ReelException) {
             // Most sudden failures mean YouTube changed something and a newer yt-dlp already copes.
             val mayBeOutdated = e.failure == Failure.BLOCKED || e.failure == Failure.NOT_FOUND
             if (!mayBeOutdated || updateAge(context) < DAY / 4 || !update(context)) throw e
-            look(id)
+            look()
         }
     }
 
@@ -47,11 +49,16 @@ object YouTube {
         look(id, "youtube:skip=hls,dash,translated_subs")
     }
 
-    private fun look(id: String, extractorArgs: String): Reel {
-        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id")
+    private fun look(id: String, extractorArgs: String) =
+        run("https://www.youtube.com/watch?v=$id", YouTubeInfo::parse) { addOption("--extractor-args", extractorArgs) }
+
+    private fun lookTikTok(link: String) = run(link, YouTubeInfo::parseTikTok) {}
+
+    private fun run(url: String, parse: (String) -> Reel, options: YoutubeDLRequest.() -> Unit): Reel {
+        val request = YoutubeDLRequest(url)
             .addOption("--dump-json").addOption("--no-playlist").addOption("--no-warnings")
             .addOption("--socket-timeout", "20")
-            .addOption("--extractor-args", extractorArgs)
+            .apply(options)
         val out = try {
             YoutubeDL.execute(request).out
         } catch (e: YoutubeDLException) {
@@ -59,11 +66,11 @@ object YouTube {
             throw ReelException(YouTubeInfo.failure(text), text.take(300), e)
         }
         val json = out.lineSequence().firstOrNull { it.startsWith("{") }
-            ?: throw ReelException(Failure.BLOCKED, "YouTube sent no data")
+            ?: throw ReelException(Failure.BLOCKED, "The site sent no data")
         return try {
-            YouTubeInfo.parse(json)
+            parse(json)
         } catch (e: JSONException) {
-            throw ReelException(Failure.BLOCKED, "YouTube sent unexpected data", e)
+            throw ReelException(Failure.BLOCKED, "The site sent unexpected data", e)
         }
     }
 

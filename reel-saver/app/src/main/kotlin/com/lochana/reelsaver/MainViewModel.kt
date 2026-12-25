@@ -58,15 +58,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun select(v: VideoOption?) = ui.update { it.copy(selected = v) }
 
-    /** Returns true if something was added to the queue. */
-    fun type(text: String): Boolean {
-        val pasted = text.length - ui.value.text.length >= 10
-        // A link tapped in the keyboard's clipboard arrives in one go; the box then empties for the next one.
-        if (ui.value.auto && pasted && Links.findAll(text).isNotEmpty()) return add(text)
-        ui.update { it.copy(text = text, message = null) }
-        return false
-    }
+    fun type(text: String) = ui.update { it.copy(text = text, message = null) }
 
+    /** Returns true if something was added to the queue. */
     fun add(text: String): Boolean {
         val links = Links.findAll(text)
         if (links.isEmpty()) {
@@ -78,8 +72,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         say(
             when {
                 added == 0 -> if (links.size == 1) "This video is already in your list." else "These videos are already in your list."
-                added == 1 -> "Added 1 video."
-                else -> "Added $added videos."
+                // The number changes with every tap, so it is clear that each one counted.
+                else -> "Added. ${Library.items.value.count { it.active || it.status == Status.WAITING }} to download."
             },
         )
         return added > 0

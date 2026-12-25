@@ -9,17 +9,18 @@ object TikTokExtractor {
     fun load(link: String): Reel {
         var last: Reel? = null
         // TikTok now and then answers with an empty shell page; asking again usually helps.
-        for (attempt in 1..3) {
+        for (attempt in 1..2) {
             val page = Http.page(link)
             last = parse(page)
             if (last != null) break
-            if (attempt < 3) Thread.sleep(700L * attempt)
+            if (attempt < 2) Thread.sleep(700L)
         }
         return last ?: throw ReelException(Failure.BLOCKED, "TikTok did not return the video")
     }
 
     /** Null when the page carries no video data at all. */
     fun parse(page: Page): Reel? {
+        if ("/photo/" in page.url.substringBefore('?')) throw ReelException(Failure.PHOTOS, "Photo post")
         val json = dataScript.find(page.html)?.groupValues?.get(1) ?: return null
         val detail = runCatching { JSONObject(json) }.getOrNull()
             ?.optJSONObject("__DEFAULT_SCOPE__")?.optJSONObject("webapp.video-detail") ?: return null
@@ -31,6 +32,8 @@ object TikTokExtractor {
         val item = detail.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
         if (item.has("imagePost")) throw ReelException(Failure.PHOTOS, "Photo post")
         val video = item.optJSONObject("video") ?: return null
+        // TikTok keeps the streams back from visitors who are not signed in.
+        if (video.length() == 0 && item.optBoolean("isContentClassified")) throw ReelException(Failure.AGE, "Restricted video")
         val seconds = video.optDouble("duration", 0.0)
 
         val streams = ArrayList<VideoOption>()

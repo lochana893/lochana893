@@ -5,8 +5,8 @@ enum class Codec(val label: String) {
 
     companion object {
         fun of(codecs: String): Codec = when (codecs.substringBefore('.').lowercase()) {
-            "avc1", "avc3" -> H264
-            "hvc1", "hev1" -> HEVC
+            "avc1", "avc3", "h264" -> H264
+            "hvc1", "hev1", "h265" -> HEVC
             "vp09", "vp9" -> VP9
             "av01" -> AV1
             else -> OTHER

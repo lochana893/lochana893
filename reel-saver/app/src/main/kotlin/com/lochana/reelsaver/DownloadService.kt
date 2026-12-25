@@ -11,10 +11,12 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import com.lochana.reelsaver.core.Choice
+import com.lochana.reelsaver.core.Failure
 import com.lochana.reelsaver.core.Http
 import com.lochana.reelsaver.core.Links
 import com.lochana.reelsaver.core.Mp4Joiner
 import com.lochana.reelsaver.core.Reel
+import com.lochana.reelsaver.core.ReelException
 import com.lochana.reelsaver.core.ReelExtractor
 import com.lochana.reelsaver.core.VideoOption
 import kotlinx.coroutines.CancellationException
@@ -191,7 +193,15 @@ class DownloadService : Service() {
             current?.takeIf { it.first == id }?.second?.cancel()
         }
 
-        fun find(context: Context, link: String): Reel =
-            if (Links.isYouTube(link)) YouTube.load(context, link) else ReelExtractor.load(link)
+        fun find(context: Context, link: String): Reel {
+            if (Links.isYouTube(link)) return YtDlp.load(context, link)
+            return try {
+                ReelExtractor.load(link)
+            } catch (e: ReelException) {
+                // TikTok shows some visitors a "please wait" check first, which yt-dlp can get past.
+                if (!Links.isTikTok(link) || e.failure != Failure.BLOCKED) throw e
+                YtDlp.load(context, link)
+            }
+        }
     }
 }

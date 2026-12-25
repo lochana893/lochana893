@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
             AppTheme {
                 Screen(
                     model,
-                    onType = { if (model.type(it)) startDownloads() },
+                    onLinks = { if (model.add(it)) startDownloads() },
                     onPaste = ::paste,
                     onDownload = { if (model.addChosen()) startDownloads() },
                     onRetry = ::retry,

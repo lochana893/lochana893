@@ -140,6 +140,25 @@ class CoreTest {
         assertEquals("tt_chain_token=abc", r.headers["Cookie"])
     }
 
+    @Test fun explainsPhotosAndRestrictedTikToks() {
+        fun failure(url: String, detail: String) =
+            assertThrows(ReelException::class.java) { TikTokExtractor.parse(Page(url, tikTok(detail).html)) }.failure
+        assertEquals(Failure.PHOTOS, failure("https://www.tiktok.com/@a/photo/7300000000000000001?_r=1", "{}"))
+        assertEquals(Failure.AGE, failure("https://www.tiktok.com/@a/video/7300000000000000001",
+            """{"statusCode":0,"itemInfo":{"itemStruct":{"id":"1","video":{},"isContentClassified":true}}}"""))
+    }
+
+    @Test fun readsTikTokThroughYtDlp() {
+        fun f(id: String, v: String, h: Int, extra: String = "") =
+            """{"format_id":"$id","protocol":"https","vcodec":"$v","acodec":"aac","width":$h,"height":${h * 2},"tbr":400,"filesize":9,"url":"https://v16.tiktok.com/$id","http_headers":{"User-Agent":"UA"},"cookies":"a=1; Domain=.tiktok.com; Path=/; Secure; Expires=5; b=x=2; Domain=.tiktok.com; Path=/"$extra}"""
+        val r = YouTubeInfo.parseTikTok("""{"id":"7","title":"T","duration":11,"formats":[${f("download", "h264", 1080, ""","format_note":"watermarked"""")},${f("p1", "h264", 576)},${f("p2", "h265", 720)}]}""")
+        assertEquals(listOf(720, 576), r.videos.map { it.quality })
+        assertEquals(listOf(Codec.HEVC, Codec.H264), r.videos.map { it.codec })
+        assertEquals("a=1; b=x=2", r.headers["Cookie"])
+        assertEquals("UA", r.headers["User-Agent"])
+        assertTrue(r.audio!!.insideVideo)
+    }
+
     @Test fun explainsUnavailableTikToks() {
         fun failure(detail: String) = assertThrows(ReelException::class.java) { TikTokExtractor.parse(tikTok(detail)) }.failure
         assertEquals(Failure.NOT_FOUND, failure("""{"statusCode":10204}"""))

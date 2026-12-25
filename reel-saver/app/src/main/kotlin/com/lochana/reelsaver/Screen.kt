@@ -1,6 +1,7 @@
 package com.lochana.reelsaver
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,11 +40,13 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lochana.reelsaver.core.Choice
 import com.lochana.reelsaver.core.Links
@@ -84,7 +88,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 @Composable
 fun Screen(
     model: MainViewModel,
-    onType: (String) -> Unit,
+    onLinks: (String) -> Unit,
     onPaste: () -> Unit,
     onDownload: () -> Unit,
     onRetry: (Item) -> Unit,
@@ -95,11 +99,16 @@ fun Screen(
     val list by Library.items.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
+        Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
+        // Stays in place while the list scrolls, so that the keyboard stays open too.
+        Column(Modifier.padding(top = 20.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Reel Saver", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            LinkBox(ui, model, onLinks)
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item(key = "top") {
-                Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Reel Saver", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                    LinkBox(ui, model, onType, onPaste)
+                Column(Modifier.padding(top = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Buttons(ui, model, onPaste)
                     AutoSettings(ui, model)
                     if (ui.loading) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
@@ -124,20 +133,21 @@ fun Screen(
                 Download(item, onRetry, onOpen, onShare)
             }
         }
+        }
     }
 }
 
 @Composable
-private fun LinkBox(ui: UiState, model: MainViewModel, onType: (String) -> Unit, onPaste: () -> Unit) {
-    OutlinedTextField(
+private fun LinkBox(ui: UiState, model: MainViewModel, onLinks: (String) -> Unit) {
+    if (ui.auto) AutoBox(onLinks) else OutlinedTextField(
         value = ui.text,
-        onValueChange = onType,
+        onValueChange = model::type,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(if (ui.auto) "Tap here to add links" else "Video link") },
+        label = { Text("Video link") },
         singleLine = true,
         isError = ui.isError && ui.message != null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (ui.auto) onType(ui.text + " ".repeat(10)) else model.find(ui.text) }),
+        keyboardActions = KeyboardActions(onGo = { model.find(ui.text) }),
     )
     ui.message?.let {
         Text(
@@ -145,6 +155,24 @@ private fun LinkBox(ui: UiState, model: MainViewModel, onType: (String) -> Unit,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+@Composable
+private fun AutoBox(onLinks: (String) -> Unit) {
+    val send by rememberUpdatedState(onLinks)
+    val colors = MaterialTheme.colorScheme
+    AndroidView(
+        factory = { LinkField(it) { text -> send(text) }.apply { hint = "Tap here to add links"; textSize = 16f } },
+        modifier = Modifier.fillMaxWidth().border(1.dp, colors.outline, RoundedCornerShape(4.dp)).heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        update = {
+            it.setTextColor(colors.onSurface.toArgb())
+            it.setHintTextColor(colors.onSurfaceVariant.toArgb())
+        },
+    )
+}
+
+@Composable
+private fun Buttons(ui: UiState, model: MainViewModel, onPaste: () -> Unit) {
     if (ui.auto) Text(
         "The link you copied last is added when you open the app. For older ones, tap the box, open the clipboard on your keyboard and tap the links one by one.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
