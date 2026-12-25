@@ -150,11 +150,11 @@ class CoreTest {
 
     @Test fun readsTikTokThroughYtDlp() {
         fun f(id: String, v: String, h: Int, extra: String = "") =
-            """{"format_id":"$id","protocol":"https","vcodec":"$v","acodec":"aac","width":$h,"height":${h * 2},"tbr":400,"filesize":9,"url":"https://v16.tiktok.com/$id","http_headers":{"User-Agent":"UA"},"cookies":"a=1; Domain=.tiktok.com; Path=/; Secure; Expires=5; b=x=2; Domain=.tiktok.com; Path=/"$extra}"""
+            """{"format_id":"$id","protocol":"https","vcodec":"$v","acodec":"aac","width":$h,"height":${h * 2},"tbr":400,"filesize":9,"url":"https://v16.tiktok.com/$id","http_headers":{"User-Agent":"UA"},"cookies":"a=1; Domain=.tiktok.com; Path=/; Secure; Expires=5; b=\"x==\"; Domain=.tiktok.com; Path=/"$extra}"""
         val r = YouTubeInfo.parseTikTok("""{"id":"7","title":"T","duration":11,"formats":[${f("download", "h264", 1080, ""","format_note":"watermarked"""")},${f("p1", "h264", 576)},${f("p2", "h265", 720)}]}""")
         assertEquals(listOf(720, 576), r.videos.map { it.quality })
         assertEquals(listOf(Codec.HEVC, Codec.H264), r.videos.map { it.codec })
-        assertEquals("a=1; b=x=2", r.headers["Cookie"])
+        assertEquals("a=1; b=x==", r.headers["Cookie"])
         assertEquals("UA", r.headers["User-Agent"])
         assertTrue(r.audio!!.insideVideo)
     }

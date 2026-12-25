@@ -78,7 +78,9 @@ object YouTubeInfo {
 
     /** Keeps the names and values from "a=1; Domain=.x; Path=/; Secure; b=2; Domain=.x". */
     internal fun cookies(text: String) = text.split("; ")
-        .filter { '=' in it && it.substringBefore('=').lowercase() !in cookieDetails }.joinToString("; ")
+        .filter { '=' in it && it.substringBefore('=').lowercase() !in cookieDetails }
+        // yt-dlp puts quotes around some values; TikTok refuses them that way.
+        .joinToString("; ") { it.substringBefore('=') + "=" + it.substringAfter('=').removeSurrounding("\"") }
 
     /** Sorts out yt-dlp's error text. */
     fun failure(error: String): Failure = when {
