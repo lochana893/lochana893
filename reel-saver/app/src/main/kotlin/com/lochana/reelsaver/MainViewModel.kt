@@ -64,14 +64,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun add(text: String): Boolean {
         val links = Links.findAll(text)
         if (links.isEmpty()) {
-            say("That doesn't look like a Facebook, TikTok or YouTube video link.", error = true)
+            say("That doesn't look like a Facebook, TikTok or YouTube link.", error = true)
             return false
         }
         val added = links.count { Library.add(it, ui.value.want) }
         ui.update { it.copy(text = "") }
         say(
             when {
-                added == 0 -> if (links.size == 1) "This video is already in your list." else "These videos are already in your list."
+                added == 0 -> if (links.size == 1) "This link is already in your list." else "These links are already in your list."
                 // The number changes with every tap, so it is clear that each one counted.
                 else -> "Added. ${Library.items.value.count { it.active || it.status == Status.WAITING }} to download."
             },
@@ -85,7 +85,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun find(text: String) {
         val link = Links.find(text)
         if (link == null) {
-            say("That doesn't look like a Facebook, TikTok or YouTube video link.", error = true)
+            say("That doesn't look like a Facebook, TikTok or YouTube link.", error = true)
             return
         }
         job?.cancel()
@@ -94,7 +94,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val reel = runInterruptible(Dispatchers.IO) { DownloadService.find(app, link) }
-                ui.value = base.copy(reel = reel, selected = Choice.pick(reel, Choice.BEST, Playback::canPlay))
+                ui.value = base.copy(reel = reel, selected = if (reel.photos.isEmpty()) Choice.pick(reel, Choice.BEST, Playback::canPlay) else null)
                 val picture = withContext(Dispatchers.IO) {
                     reel.thumbnailUrl?.let { url ->
                         runCatching {
@@ -113,8 +113,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun addChosen(): Boolean {
         val s = ui.value
-        val added = Library.add(s.link, Choice.exactly(s.selected), s.reel ?: return false)
-        say(if (added) "Added to your downloads." else "This video is already in your list in this quality.")
+        val added = Library.add(s.link, if (s.reel?.photos.isNullOrEmpty()) Choice.exactly(s.selected) else Choice.PHOTOS, s.reel ?: return false)
+        say(if (added) "Added to your downloads." else "This is already in your list in this quality.")
         return added
     }
 }

@@ -140,12 +140,54 @@ class CoreTest {
         assertEquals("tt_chain_token=abc", r.headers["Cookie"])
     }
 
-    @Test fun explainsPhotosAndRestrictedTikToks() {
-        fun failure(url: String, detail: String) =
-            assertThrows(ReelException::class.java) { TikTokExtractor.parse(Page(url, tikTok(detail).html)) }.failure
-        assertEquals(Failure.PHOTOS, failure("https://www.tiktok.com/@a/photo/7300000000000000001?_r=1", "{}"))
-        assertEquals(Failure.AGE, failure("https://www.tiktok.com/@a/video/7300000000000000001",
-            """{"statusCode":0,"itemInfo":{"itemStruct":{"id":"1","video":{},"isContentClassified":true}}}"""))
+    @Test fun explainsRestrictedTikToks() {
+        val e = assertThrows(ReelException::class.java) {
+            TikTokExtractor.parse(tikTok("""{"statusCode":0,"itemInfo":{"itemStruct":{"id":"1","video":{},"isContentClassified":true}}}"""))
+        }
+        assertEquals(Failure.AGE, e.failure)
+    }
+
+    @Test fun readsTikTokPhotos() {
+        val r = TikTokExtractor.parse(tikTok("""{"statusCode":0,"itemInfo":{"itemStruct":{"id":"7","desc":"D","video":{},"imagePost":{"images":[
+            {"imageURL":{"urlList":["https://evil.example/1","https://p16.tiktokcdn-us.com/1"]}},{"imageURL":{"urlList":["https://p16.tiktokcdn.com/2"]}}]}}}}"""))!!
+        assertEquals(listOf("https://p16.tiktokcdn-us.com/1", "https://p16.tiktokcdn.com/2"), r.photos)
+        assertEquals("2 photos", r.photoLabel)
+    }
+
+    private fun fbPhoto(id: Int, extra: String = "") =
+        """{"__typename":"Photo","id":"${1000000 + id}","owner":{"id":"55"},"image":{"uri":"https://a.fbcdn.net/$id.jpg?x=1&ctp=s590x590&oh=2"}$extra}"""
+    private fun fbPage(url: String, json: String) = Page(url, """<script type="application/json" data-x>{"a":[$json]}</script>""")
+
+    @Test fun readsEveryPhotoOfOnlyTheRequestedPost() {
+        fun story(post: String, count: Int, vararg ids: Int) = """{"post_id":"$post","attachments":[{"styles":{"attachment":{"all_subattachments":
+            {"count":$count,"nodes":[${ids.joinToString { """{"media":${fbPhoto(it)}}""" }}]}}}}]}"""
+        val page = fbPage("https://www.facebook.com/P/posts/words/2000001", story("9999999", 2, 8, 9) + "," + story("2000001", 4, 1, 2))
+        // The album runs 9 3 1 2 4 8, of which 1 to 4 belong to the post.
+        val album = listOf(9, 3, 1, 2, 4, 8)
+        val r = FacebookPosts.load(page, "T") { url ->
+            val id = url.substringAfterLast('/').toInt() - 1000000
+            assertTrue(url.startsWith("https://www.facebook.com/55/photos/"))
+            val at = album.indexOf(id)
+            fun edge(i: Int) = """{"edges":[${album.getOrNull(i)?.let { """{"node":{"__typename":"Photo","id":"${1000000 + it}"}}""" } ?: ""}]}"""
+            fbPage(url, """{"currMedia":${fbPhoto(id, ""","container_story":{"post_id":"${if (id < 5) "2000001" else "9999999"}"},"set":{"prevMedia":${edge(at - 1)},"nextMedia":${edge(at + 1)}}""")}}""")
+        }!!
+        assertEquals(setOf("1000001", "1000002", "1000003", "1000004"), r.photoIds.toSet())
+        assertEquals("4 photos", r.photoLabel)
+        assertEquals("https://a.fbcdn.net/1.jpg?x=1&oh=2", r.photos.first())
+        assertEquals(listOf("1000003"), FacebookPosts.only(r, "1000003").photoIds)
+        assertEquals(r, FacebookPosts.only(r, "7"))
+        assertEquals("2 of 4 photos", FacebookPosts.load(page, "T") { throw java.io.IOException() }!!.photoLabel)
+    }
+
+    @Test fun findsTheOpenAddressOfAPost() {
+        val html = """<a href="https://www.facebook.com/sharer/sharer.php?u=x/posts/1234567"></a><a href="https://www.facebook.com/P/posts/1234567?ref=embed_post">"""
+        assertEquals("https://www.facebook.com/P/posts/1234567", FacebookPosts.embeddedPost(html))
+        assertEquals("https://www.facebook.com/77/posts/1234567",
+            FacebookPosts.embeddedPost("""<a href="https://www.facebook.com/permalink.php?story_fbid=1234567&amp;id=77&amp;ref=embed_post">"""))
+        var asked = ""
+        FacebookPosts.openAddress("https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fphoto%2F%3Ffbid%3D1234567") { asked = it; Page(it, html) }
+        assertTrue(asked.endsWith("href=https%3A%2F%2Fwww.facebook.com%2Fphoto%2F%3Ffbid%3D1234567"))
+        assertNotEquals(Links.key("https://www.facebook.com/photo/?fbid=1234567"), Links.key("https://www.facebook.com/photo/?fbid=1234568"))
     }
 
     @Test fun readsTikTokThroughYtDlp() {
@@ -163,7 +205,6 @@ class CoreTest {
         fun failure(detail: String) = assertThrows(ReelException::class.java) { TikTokExtractor.parse(tikTok(detail)) }.failure
         assertEquals(Failure.NOT_FOUND, failure("""{"statusCode":10204}"""))
         assertEquals(Failure.NOT_PUBLIC, failure("""{"statusCode":10216}"""))
-        assertEquals(Failure.PHOTOS, failure("""{"statusCode":0,"itemInfo":{"itemStruct":{"imagePost":{}}}}"""))
         assertNull(TikTokExtractor.parse(Page("https://www.tiktok.com/@a/video/1", "<html>Please wait</html>")))
     }
 
@@ -227,6 +268,18 @@ class CoreTest {
         Mp4Joiner.join(listOf(a), File(dir, "${r.id}.m4a"))
     }
 
+    /** Runs only when FB_PAGE names a saved Facebook post page. */
+    @Test fun readsBigPagesQuickly() {
+        val file = System.getenv("FB_PAGE")
+        assumeTrue(file != null)
+        val page = Page("https://www.facebook.com/P/posts/" + System.getenv("FB_POST"), File(file!!).readText())
+        repeat(3) {
+            val t = System.nanoTime()
+            val r = FacebookPosts.load(page, "T")
+            println("${r?.photoLabel} in ${(System.nanoTime() - t) / 1_000_000} ms")
+        }
+    }
+
     /** Talks to Facebook; runs only when REEL_URLS (space separated) and REEL_OUT are set. */
     @Test fun downloadsRealReels() {
         val urls = System.getenv("REEL_URLS")?.split(' ')?.filter { it.isNotBlank() }
@@ -236,6 +289,12 @@ class CoreTest {
         for (u in urls!!) try {
             val r = ReelExtractor.load(u)
             println("${r.id} '${r.title.take(60)}' ${r.durationSec}s audio=${r.audio?.bitrate}")
+            if (r.photos.isNotEmpty()) {
+                val files = r.photos.indices.map { File(dir, "${r.id}.$it") }
+                Http.download(r.photos.zip(files), r.headers) {}
+                println("   ${r.photoLabel}: " + files.joinToString { "${Images.type(it).first} ${it.length()}" })
+                continue
+            }
             r.videos.forEach { println("   ${it.label} ${it.codec} ${it.bitrate} ~${r.totalSize(it)}") }
             val v = r.videos.first()
             val raw = File(dir, "${r.id}.v.mp4"); val a = File(dir, "${r.id}.a.mp4")

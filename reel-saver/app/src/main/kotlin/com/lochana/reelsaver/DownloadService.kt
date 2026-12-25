@@ -13,6 +13,7 @@ import android.os.IBinder
 import com.lochana.reelsaver.core.Choice
 import com.lochana.reelsaver.core.Failure
 import com.lochana.reelsaver.core.Http
+import com.lochana.reelsaver.core.Images
 import com.lochana.reelsaver.core.Links
 import com.lochana.reelsaver.core.Mp4Joiner
 import com.lochana.reelsaver.core.Reel
@@ -84,8 +85,9 @@ class DownloadService : Service() {
         val dir = File(cacheDir, "download")
         try {
             set(item) { it.copy(status = Status.FINDING, detail = "") }
-            notifications.notify(RUNNING, notification("Finding the video", null))
+            notifications.notify(RUNNING, notification("Looking up the link", null))
             val reel = Library.takeFound(item.id) ?: runInterruptible(Dispatchers.IO) { find(this, item.link) }
+            if (reel.photos.isNotEmpty()) return savePhotos(item, reel, dir)
             val video = Choice.pick(reel, item.want, Playback::canPlay)
             val label = video?.label ?: "Sound only"
             set(item) { it.copy(status = Status.DOWNLOADING, title = reel.title, detail = label) }
@@ -107,6 +109,23 @@ class DownloadService : Service() {
             dir.deleteRecursively()
         }
         return false
+    }
+
+    private suspend fun savePhotos(item: Item, reel: Reel, dir: File): Boolean {
+        set(item) { it.copy(status = Status.DOWNLOADING, title = reel.title, detail = reel.photoLabel) }
+        notifications.notify(RUNNING, notification(reel.title, null))
+        val saved = runInterruptible(Dispatchers.IO) {
+            dir.deleteRecursively()
+            dir.mkdirs()
+            val files = List(reel.photos.size) { File(dir, "photo$it") }
+            Http.download(reel.photos.zip(files), reel.headers) {}
+            val types = files.map(Images::type)
+            files.mapIndexed { i, file ->
+                Gallery.save(this, file, "${baseName(reel)}${if (files.size > 1) " ${i + 1}" else ""}.${types[i].first}", types[i].second)
+            }
+        }
+        set(item) { it.copy(status = Status.DONE, uri = saved.joinToString("\n"), mime = "image/*") }
+        return true
     }
 
     private fun fetch(item: Item, reel: Reel, video: VideoOption?, dir: File): File {
@@ -146,13 +165,14 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun fileName(reel: Reel, video: VideoOption?): String {
+    private fun fileName(reel: Reel, video: VideoOption?) = "${baseName(reel)} ${video?.let { "${it.label}.mp4" } ?: "audio.m4a"}"
+
+    private fun baseName(reel: Reel): String {
         val title = reel.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}#%]"""), " ").replace(Regex("""\s+"""), " ").trim()
         // Cut by whole characters so that an emoji is never split in half.
         val short = if (title.codePointCount(0, title.length) <= 40) title
         else title.substring(0, title.offsetByCodePoints(0, 40)).trim()
-        val tail = video?.let { "${it.label}.mp4" } ?: "audio.m4a"
-        return "${short.trimStart('.').ifEmpty { "Reel" }} ${reel.id} $tail"
+        return "${short.trimStart('.').ifEmpty { "Reel" }} ${reel.id}"
     }
 
     private fun notification(text: String, progress: Progress?, ongoing: Boolean = true): Notification {

@@ -13,8 +13,9 @@ object ReelExtractor {
             ?: throw ReelException(Failure.BAD_LINK, "No Facebook or TikTok link found")
         try {
             if (Links.isTikTok(link)) return TikTokExtractor.load(link)
+            val photo = FacebookPosts.photoId(link)
             val first = Http.page(link)
-            parse(first)?.let { return probe(it) }
+            (read(first) ?: if (FacebookPosts.isPost(first.url)) readPost(first.url) else null)?.let { return FacebookPosts.only(it, photo) }
 
             // Some links open a login or feed page, while the plain reel address still works.
             val id = Links.videoId(java.net.URLDecoder.decode(first.url.replace("+", "%2B"), "UTF-8")) ?: Links.videoId(link)
@@ -22,17 +23,38 @@ object ReelExtractor {
                 for (url in listOf("https://www.facebook.com/reel/$id/", "https://www.facebook.com/watch/?v=$id")) {
                     if (url != first.url) parse(Http.page(url))?.let { return probe(it) }
                 }
+            } else {
+                val url = FacebookPosts.openAddress(first.url)
+                if (url != null && url != first.url) {
+                    readPost(url)?.let { return FacebookPosts.only(it, photo ?: FacebookPosts.photoId(java.net.URLDecoder.decode(first.url.replace("+", "%2B"), "UTF-8"))) }
+                    // The embed page has just shown that the post is public.
+                    throw ReelException(Failure.BLOCKED, "Facebook sent an empty page")
+                }
             }
-            throw ReelException(Failure.NOT_PUBLIC, "No public video on this page")
+            throw ReelException(Failure.NOT_PUBLIC, "Nothing public on this page")
         } catch (e: IOException) {
             throw ReelException(Failure.NETWORK, e.message ?: "Network error", e)
         }
     }
 
+    /** Facebook answers about every second request for a post with an empty page. */
+    private fun readPost(url: String): Reel? {
+        repeat(5) { attempt ->
+            if (attempt > 0) Thread.sleep(400L * attempt)
+            read(Http.page(url))?.let { return it }
+        }
+        return null
+    }
+
+    private fun read(page: Page): Reel? {
+        if (Links.videoId(page.url) == null) FacebookPosts.load(page, postTitle(page.html))?.let { return it }
+        return parse(page)?.let(::probe)
+    }
+
     /** Returns null when the page holds no video that can be tied to the requested link. */
     fun parse(page: Page): Reel? {
         val html = page.html
-        val wanted = Links.videoId(page.url) ?: meta(html, "og:url")?.let(Links::videoId)
+        val wanted = Links.videoId(page.url) ?: meta(html, "og:url")?.let(Links::videoId) ?: FacebookPosts.post(page)?.video
         val found = deliveries(html)
         // A reel page also carries the next reels in the feed; never hand back one of those.
         val d = when {
@@ -90,18 +112,20 @@ object ReelExtractor {
         }
     }
 
-    private val deliveryKey = Regex(""""(?:browser_native_[sh]d_url|dash_manifest_xml_string)":""")
+    private val deliveryKeys = listOf("\"browser_native_hd_url\":", "\"browser_native_sd_url\":", "\"dash_manifest_xml_string\":")
 
     /** Every JSON object in the page that directly holds video addresses. */
     private fun deliveries(html: String): List<JSONObject> {
         val out = ArrayList<JSONObject>()
-        var end = -1
-        for (m in deliveryKey.findAll(html)) {
-            if (m.range.first < end) continue
-            val open = html.lastIndexOf('{', m.range.first)
-            if (open < 0) continue
-            end = objectEnd(html, open)
+        // No regular expressions here: Android copies the whole page, often 8 MB, for each match.
+        val next = deliveryKeys.map { html.indexOf(it) }.toMutableList()
+        while (true) {
+            val at = next.filter { it >= 0 }.minOrNull() ?: break
+            val open = html.lastIndexOf('{', at)
+            val end = if (open < 0) at + 1 else objectEnd(html, open)
             if (end < 0) break
+            for (i in next.indices) if (next[i] in 0 until end) next[i] = html.indexOf(deliveryKeys[i], end)
+            if (open < 0) continue
             runCatching { JSONObject(html.substring(open, end)) }.getOrNull()?.let(out::add)
         }
         return out
@@ -170,8 +194,13 @@ object ReelExtractor {
         return t.replace(Regex("""\s+"""), " ").trim().ifEmpty { "Facebook reel" }
     }
 
+    /** For posts the preview's title is only the page's name, so prefer the words of the post. */
+    private fun postTitle(html: String): String =
+        (meta(html, "og:description") ?: meta(html, "og:title") ?: "").replace(Regex("""\s+"""), " ").trim().ifEmpty { "Facebook photos" }
+
     private fun meta(html: String, property: String): String? =
-        Regex("""<meta property="${Regex.escape(property)}" content="([^"]*)"""").find(html)
+        Regex("""<meta property="${Regex.escape(property)}" content="([^"]*)"""")
+            .find(html.indexOf("</head>").let { if (it < 0) html else html.substring(0, it) })
             ?.groupValues?.get(1)?.let(::unescape)?.takeIf { it.isNotBlank() }
 
     private val entity = Regex("""&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));""")

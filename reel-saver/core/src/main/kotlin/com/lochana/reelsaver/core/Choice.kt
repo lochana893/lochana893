@@ -5,6 +5,7 @@ object Choice {
     const val BEST = "best"
     const val SMALL = "small"
     const val SOUND = "sound"
+    const val PHOTOS = "photos"
 
     fun exactly(v: VideoOption?) = if (v == null) SOUND else "${v.label}/${v.codec}"
 

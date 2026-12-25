@@ -17,17 +17,23 @@ object Gallery {
     const val FOLDER = "ReelSaver"
 
     fun save(context: Context, file: File, name: String, mime: String): Uri {
-        val video = mime.startsWith("video")
-        val parent = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
-        return if (Build.VERSION.SDK_INT >= 29) saveModern(context, file, name, mime, video, parent)
+        val parent = when (mime.substringBefore('/')) {
+            "video" -> Environment.DIRECTORY_MOVIES
+            "image" -> Environment.DIRECTORY_PICTURES
+            else -> Environment.DIRECTORY_MUSIC
+        }
+        return if (Build.VERSION.SDK_INT >= 29) saveModern(context, file, name, mime, parent)
         else saveLegacy(context, file, name, mime, parent)
     }
 
     @androidx.annotation.RequiresApi(29)
-    private fun saveModern(context: Context, file: File, name: String, mime: String, video: Boolean, parent: String): Uri {
+    private fun saveModern(context: Context, file: File, name: String, mime: String, parent: String): Uri {
         val resolver = context.contentResolver
-        val target = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        else MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val target = when (parent) {
+            Environment.DIRECTORY_MOVIES -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            Environment.DIRECTORY_PICTURES -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            else -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)

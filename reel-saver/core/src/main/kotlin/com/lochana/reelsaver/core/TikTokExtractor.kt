@@ -10,7 +10,9 @@ object TikTokExtractor {
         var last: Reel? = null
         // TikTok now and then answers with an empty shell page; asking again usually helps.
         for (attempt in 1..2) {
-            val page = Http.page(link)
+            var page = Http.page(link)
+            // The page of a photo post carries no data, but the same post is also served as a "video".
+            if (isPhoto(page.url)) page = Http.page(page.url.replaceFirst("/photo/", "/video/"))
             last = parse(page)
             if (last != null) break
             if (attempt < 2) Thread.sleep(700L)
@@ -18,9 +20,10 @@ object TikTokExtractor {
         return last ?: throw ReelException(Failure.BLOCKED, "TikTok did not return the video")
     }
 
+    private fun isPhoto(url: String) = "/photo/" in url.substringBefore('?')
+
     /** Null when the page carries no video data at all. */
     fun parse(page: Page): Reel? {
-        if ("/photo/" in page.url.substringBefore('?')) throw ReelException(Failure.PHOTOS, "Photo post")
         val json = dataScript.find(page.html)?.groupValues?.get(1) ?: return null
         val detail = runCatching { JSONObject(json) }.getOrNull()
             ?.optJSONObject("__DEFAULT_SCOPE__")?.optJSONObject("webapp.video-detail") ?: return null
@@ -30,7 +33,7 @@ object TikTokExtractor {
             else -> throw ReelException(Failure.NOT_PUBLIC, detail.optString("statusMsg"))
         }
         val item = detail.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
-        if (item.has("imagePost")) throw ReelException(Failure.PHOTOS, "Photo post")
+        item.optJSONObject("imagePost")?.let { return photos(item, it, page) }
         val video = item.optJSONObject("video") ?: return null
         // TikTok keeps the streams back from visitors who are not signed in.
         if (video.length() == 0 && item.optBoolean("isContentClassified")) throw ReelException(Failure.AGE, "Restricted video")
@@ -60,21 +63,40 @@ object TikTokExtractor {
         }
         val videos = Ranking.pickBest(streams).sortedWith(Ranking.bestFirst)
         val best = videos.first()
-        val author = item.optJSONObject("author")?.optString("uniqueId").orEmpty()
-        val caption = item.optString("desc").replace(Regex("""\s+"""), " ").trim()
         return Reel(
             id = item.optString("id").ifEmpty { Links.videoId(page.url) ?: "tiktok" },
-            title = caption.ifEmpty { if (author.isEmpty()) "TikTok video" else "TikTok by $author" },
+            title = title(item),
             thumbnailUrl = video.optString("cover").takeIf(Links::isMedia),
             durationSec = seconds,
             videos = videos,
             audio = AudioTrack(best.url, 0, 0, insideVideo = true, sizeBytes = best.sizeBytes),
             // The video server only answers visitors who come from the page.
-            headers = buildMap {
-                put("Referer", "https://www.tiktok.com/")
-                if (page.cookies.isNotEmpty()) put("Cookie", page.cookies)
-            },
+            headers = headers(page),
         )
+    }
+
+    private fun photos(item: JSONObject, post: JSONObject, page: Page): Reel? {
+        val list = post.optJSONArray("images") ?: return null
+        val urls = (0 until list.length()).mapNotNull { i ->
+            val u = list.optJSONObject(i)?.optJSONObject("imageURL")?.optJSONArray("urlList")
+            (0 until (u?.length() ?: 0)).map { u!!.optString(it) }.firstOrNull(Links::isMedia)
+        }
+        if (urls.isEmpty()) return null
+        return Reel(
+            id = item.optString("id").ifEmpty { "tiktok" }, title = title(item), thumbnailUrl = urls.first(), durationSec = 0.0,
+            videos = emptyList(), audio = null, headers = headers(page), photos = urls, photoCount = list.length(),
+        )
+    }
+
+    private fun title(item: JSONObject): String {
+        val author = item.optJSONObject("author")?.optString("uniqueId").orEmpty()
+        return item.optString("desc").replace(Regex("""\s+"""), " ").trim()
+            .ifEmpty { if (author.isEmpty()) "TikTok post" else "TikTok by $author" }
+    }
+
+    private fun headers(page: Page) = buildMap {
+        put("Referer", "https://www.tiktok.com/")
+        if (page.cookies.isNotEmpty()) put("Cookie", page.cookies)
     }
 
     private val dataScript = Regex(

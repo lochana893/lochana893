@@ -2,6 +2,7 @@ package com.lochana.reelsaver
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
@@ -23,7 +24,7 @@ class MainActivity : ComponentActivity() {
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { DownloadService.start(this) }
     private val askStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) DownloadService.start(this) else toast("Storage permission is needed to save videos.")
+        if (granted) DownloadService.start(this) else toast("Storage permission is needed to save files.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
         handle(intent.getStringExtra(Intent.EXTRA_TEXT) ?: return)
     }
 
-    private fun paste() = copiedText()?.let(::handle) ?: toast("Copy a video link first.")
+    private fun paste() = copiedText()?.let(::handle) ?: toast("Copy a link first.")
 
     private fun handle(text: String) {
         if (!model.ui.value.auto) model.find(text) else if (model.add(text)) startDownloads()
@@ -108,7 +109,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exists(item: Item): Boolean {
-        val there = runCatching { contentResolver.openFileDescriptor(Uri.parse(item.uri), "r")?.use { true } }.getOrNull() == true
+        val there = runCatching { contentResolver.openFileDescriptor(Uri.parse(item.uris.first()), "r")?.use { true } }.getOrNull() == true
         if (!there) {
             toast("This file is no longer on the phone.")
             if (item.link.isNotEmpty()) {
@@ -120,18 +121,18 @@ class MainActivity : ComponentActivity() {
 
     private fun openFile(item: Item) {
         if (exists(item)) launch(
-            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(item.uri), item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(item.uris.first()), item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )
     }
 
     private fun shareFile(item: Item) {
-        if (exists(item)) launch(
-            Intent.createChooser(
-                Intent(Intent.ACTION_SEND).setType(item.mime).putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                null,
-            ),
-        )
+        if (!exists(item)) return
+        val uris = ArrayList(item.uris.map(Uri::parse))
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        // Without this the receiving app may be allowed to read only the first photo.
+        send.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        launch(Intent.createChooser(send.setType(item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
     }
 
     private fun launch(intent: Intent) = try {

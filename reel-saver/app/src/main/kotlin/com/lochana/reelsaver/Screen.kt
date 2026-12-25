@@ -112,11 +112,12 @@ fun Screen(
                     AutoSettings(ui, model)
                     if (ui.loading) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                        Text(if (Links.isYouTube(ui.link)) "Finding the video. YouTube can take up to a minute…" else "Finding the video…")
+                        Text(if (Links.isYouTube(ui.link)) "Looking it up. YouTube can take up to a minute…" else "Looking it up…")
                     }
                     ui.reel?.let {
                         Header(it, ui)
-                        Qualities(it, ui.selected, model)
+                        if (it.photos.isEmpty()) Qualities(it, ui.selected, model)
+                        else Text("${it.photoLabel}, saved in full size", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(onDownload, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Download") }
                     }
                 }
@@ -143,7 +144,7 @@ private fun LinkBox(ui: UiState, model: MainViewModel, onLinks: (String) -> Unit
         value = ui.text,
         onValueChange = model::type,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Video link") },
+        label = { Text("Link") },
         singleLine = true,
         isError = ui.isError && ui.message != null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -181,7 +182,7 @@ private fun Buttons(ui: UiState, model: MainViewModel, onPaste: () -> Unit) {
         Button(onPaste, Modifier.weight(1f), enabled = !ui.loading) { Text("Paste link") }
         if (!ui.auto) OutlinedButton(
             { model.find(ui.text) }, Modifier.weight(1f), enabled = !ui.loading && ui.text.isNotBlank(),
-        ) { Text("Find video") }
+        ) { Text("Find") }
     }
 }
 
@@ -195,7 +196,7 @@ private fun AutoSettings(ui: UiState, model: MainViewModel) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("Download automatically", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(
-                    if (ui.auto) "Every link starts by itself" else "Choose the quality of each video",
+                    if (ui.auto) "Every link starts by itself" else "Look at each link before downloading",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -226,7 +227,7 @@ private fun Download(item: Item, onRetry: (Item) -> Unit, onOpen: (Item) -> Unit
         val about = listOfNotNull(site, item.detail.takeIf { it.isNotEmpty() && item.status != Status.FAILED })
         when (item.status) {
             Status.WAITING -> Text((about + "Waiting").joinToString(", "), color = quiet)
-            Status.FINDING -> Working((about + "Finding the video…").joinToString(", "), null)
+            Status.FINDING -> Working((about + "Looking it up…").joinToString(", "), null)
             Status.DOWNLOADING -> {
                 val p by DownloadService.progress.collectAsStateWithLifecycle()
                 val known = p?.takeIf { it.total > 0 }

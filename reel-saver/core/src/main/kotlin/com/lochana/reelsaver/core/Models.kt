@@ -51,7 +51,18 @@ data class Reel(
     val audio: AudioTrack?,
     /** Request headers the video server insists on. */
     val headers: Map<String, String> = emptyMap(),
+    /** Addresses of the pictures; a photo post has these instead of [videos]. */
+    val photos: List<String> = emptyList(),
+    val photoIds: List<String> = emptyList(),
+    /** How many the post has, which can be more than could be found. */
+    val photoCount: Int = photos.size,
 ) {
+    val photoLabel: String get() = when {
+        photoCount > photos.size -> "${photos.size} of $photoCount photos"
+        photos.size == 1 -> "1 photo"
+        else -> "${photos.size} photos"
+    }
+
     fun audioSize(): Long = audio?.let { if (it.sizeBytes > 0) it.sizeBytes else (it.bitrate * durationSec / 8).toLong() } ?: 0
     fun totalSize(v: VideoOption): Long = v.sizeBytes + if (v.separateAudio) audioSize() else 0
 }
@@ -67,6 +78,6 @@ internal object Ranking {
         all.groupBy { it.quality to it.codec }.map { (_, same) -> same.maxBy { it.bitrate } }
 }
 
-enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, PHOTOS, LIVE, AGE, SILENT, BLOCKED, STORAGE, NETWORK }
+enum class Failure { BAD_LINK, NOT_PUBLIC, NOT_FOUND, LIVE, AGE, SILENT, BLOCKED, STORAGE, NETWORK }
 
 class ReelException(val failure: Failure, message: String, cause: Throwable? = null) : Exception(message, cause)

@@ -22,15 +22,14 @@ object Playback {
 }
 
 fun explain(e: Exception): String = when ((e as? ReelException)?.failure) {
-    Failure.BAD_LINK -> "That doesn't look like a Facebook, TikTok or YouTube video link."
-    Failure.NOT_FOUND -> "This video was not found. It may have been deleted."
-    Failure.NOT_PUBLIC -> "No public video found at this link. Private and friends-only videos can't be downloaded."
-    Failure.PHOTOS -> "This is a photo post. Only videos can be downloaded."
-    Failure.BLOCKED -> "The site didn't send the video. Wait a few minutes and try again.\nDetails: ${e.message.orEmpty().replace(Regex("""\s+"""), " ").take(160)}"
+    Failure.BAD_LINK -> "That doesn't look like a Facebook, TikTok or YouTube link."
+    Failure.NOT_FOUND -> "This post was not found. It may have been deleted."
+    Failure.NOT_PUBLIC -> "Nothing public was found at this link. Private and friends-only posts can't be downloaded."
+    Failure.BLOCKED -> "The site didn't send the file. Wait a few minutes and try again.\nDetails: ${e.message.orEmpty().replace(Regex("""\s+"""), " ").take(160)}"
     Failure.LIVE -> "Live videos can't be downloaded. Try again after the stream has ended."
     Failure.AGE -> "This video is restricted and only shown to signed-in people, so it can't be downloaded."
     Failure.SILENT -> "This video has no sound to save."
     Failure.STORAGE -> "Not enough free space. Free up about 200 MB and try again."
-    Failure.NETWORK -> "Couldn't load the video. Check your internet connection and try again."
+    Failure.NETWORK -> "Couldn't load this link. Check your internet connection and try again."
     null -> "Download failed. Check your connection and free space, then try again."
 }

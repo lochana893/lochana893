@@ -23,9 +23,11 @@ data class Item(
     val title: String = "",
     val status: Status = Status.WAITING,
     val detail: String = "",
+    /** Several photos are separated by line breaks. */
     val uri: String = "",
     val mime: String = "",
 ) {
+    val uris get() = uri.lines()
     val active get() = status == Status.FINDING || status == Status.DOWNLOADING || status == Status.SAVING
 }
 

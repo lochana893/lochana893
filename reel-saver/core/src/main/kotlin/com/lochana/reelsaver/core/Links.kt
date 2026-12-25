@@ -22,7 +22,7 @@ object Links {
     /** The same for every link to one video, as far as the link itself tells. */
     fun key(link: String): String = youTubeId(link) ?: videoId(link)
         // In story.php?story_fbid=… the query names the video; in short links it is only tracking.
-        ?: (if (".php" in link) link else link.substringBefore('?')).substringBefore('#').trimEnd('/').substringAfter("://")
+        ?: (if (".php" in link || "fbid=" in link) link else link.substringBefore('?')).substringBefore('#').trimEnd('/').substringAfter("://")
 
     fun videoId(url: String): String? = idPatterns.firstNotNullOfOrNull { it.find(url)?.groupValues?.get(1) }
 
