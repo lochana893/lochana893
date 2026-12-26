@@ -2,9 +2,11 @@ package com.lochana.reelsaver
 
 import android.content.Context
 import com.lochana.reelsaver.core.Failure
+import com.lochana.reelsaver.core.Http
 import com.lochana.reelsaver.core.Links
 import com.lochana.reelsaver.core.Reel
 import com.lochana.reelsaver.core.ReelException
+import com.lochana.reelsaver.core.TikTokExtractor
 import com.lochana.reelsaver.core.YouTubeInfo
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -52,19 +54,24 @@ object YtDlp {
     private fun look(id: String, extractorArgs: String) =
         run("https://www.youtube.com/watch?v=$id", YouTubeInfo::parse) { addOption("--extractor-args", extractorArgs) }
 
-    private fun lookTikTok(link: String) = run(link, YouTubeInfo::parseTikTok) {}
+    private fun lookTikTok(link: String): Reel {
+        // yt-dlp does not know photo posts, but it does get their page.
+        val url = Http.page(link).url
+        if (TikTokExtractor.asVideo(url) == url) return run(url, YouTubeInfo::parseTikTok) {}
+        val video = TikTokExtractor.asVideo(url).substringBefore('?')
+        val out = execute(YoutubeDLRequest(video).addOption("--simulate").addOption("--dump-pages").addOption("--ignore-no-formats-error"))
+        return YouTubeInfo.parseTikTokPages(out, video)
+    }
+
+    private fun execute(request: YoutubeDLRequest): String = try {
+        YoutubeDL.execute(request.addOption("--no-playlist").addOption("--no-warnings").addOption("--socket-timeout", "20")).out
+    } catch (e: YoutubeDLException) {
+        val text = e.message.orEmpty()
+        throw ReelException(YouTubeInfo.failure(text), text.take(300), e)
+    }
 
     private fun run(url: String, parse: (String) -> Reel, options: YoutubeDLRequest.() -> Unit): Reel {
-        val request = YoutubeDLRequest(url)
-            .addOption("--dump-json").addOption("--no-playlist").addOption("--no-warnings")
-            .addOption("--socket-timeout", "20")
-            .apply(options)
-        val out = try {
-            YoutubeDL.execute(request).out
-        } catch (e: YoutubeDLException) {
-            val text = e.message.orEmpty()
-            throw ReelException(YouTubeInfo.failure(text), text.take(300), e)
-        }
+        val out = execute(YoutubeDLRequest(url).addOption("--dump-json").apply(options))
         val json = out.lineSequence().firstOrNull { it.startsWith("{") }
             ?: throw ReelException(Failure.BLOCKED, "The site sent no data")
         return try {

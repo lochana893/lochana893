@@ -230,7 +230,7 @@ private fun Download(item: Item, onRetry: (Item) -> Unit, onOpen: (Item) -> Unit
             Status.FINDING -> Working((about + "Looking it up…").joinToString(", "), null)
             Status.DOWNLOADING -> {
                 val p by DownloadService.progress.collectAsStateWithLifecycle()
-                val known = p?.takeIf { it.total > 0 }
+                val known = p[item.id]?.takeIf { it.total > 0 }
                 Working((about + (known?.let { "${it.percent}%" } ?: "Downloading")).joinToString(", "), known?.let { it.percent / 100f })
             }
             Status.SAVING -> Working((about + "Saving…").joinToString(", "), null)

@@ -74,6 +74,12 @@ object YouTubeInfo {
         )
     }
 
+    /** Finds the post in the web pages that yt-dlp printed, each as one line of Base64. */
+    fun parseTikTokPages(output: String, url: String): Reel = output.lineSequence().map { it.trim() }.filter { it.length > 1000 }
+        .mapNotNull { line -> runCatching { String(kotlin.io.encoding.Base64.Default.decode(line)) }.getOrNull() }
+        .firstNotNullOfOrNull { TikTokExtractor.parse(Page(url, it)) }
+        ?: throw ReelException(Failure.BLOCKED, "TikTok sent no post")
+
     private val cookieDetails = setOf("domain", "path", "secure", "expires", "version", "port", "httponly", "max-age", "samesite", "discard", "comment")
 
     /** Keeps the names and values from "a=1; Domain=.x; Path=/; Secure; b=2; Domain=.x". */

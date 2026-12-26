@@ -25,7 +25,7 @@ fun explain(e: Exception): String = when ((e as? ReelException)?.failure) {
     Failure.BAD_LINK -> "That doesn't look like a Facebook, TikTok or YouTube link."
     Failure.NOT_FOUND -> "This post was not found. It may have been deleted."
     Failure.NOT_PUBLIC -> "Nothing public was found at this link. Private and friends-only posts can't be downloaded."
-    Failure.BLOCKED -> "The site didn't send the file. Wait a few minutes and try again.\nDetails: ${e.message.orEmpty().replace(Regex("""\s+"""), " ").take(160)}"
+    Failure.BLOCKED -> "${Library.MAY_IMPROVE} file. Wait a few minutes and try again.\nDetails: ${e.message.orEmpty().replace(Regex("""\s+"""), " ").take(160)}"
     Failure.LIVE -> "Live videos can't be downloaded. Try again after the stream has ended."
     Failure.AGE -> "This video is restricted and only shown to signed-in people, so it can't be downloaded."
     Failure.SILENT -> "This video has no sound to save."

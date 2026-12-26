@@ -32,9 +32,11 @@ object Http {
     }
 
     /** Follows redirects by hand so that a link can never lead outside the supported sites. */
-    fun page(start: String): Page {
+    fun page(start: String): Page = page(start, LinkedHashMap())
+
+    /** [cookies] are sent to TikTok only, and gain whatever it sets. */
+    fun page(start: String, cookies: MutableMap<String, String>): Page {
         var url = start
-        val cookies = LinkedHashMap<String, String>()
         repeat(8) {
             if (!Links.isSupported(url)) throw ReelException(Failure.BAD_LINK, "Not a supported link")
             val c = open(url)
@@ -109,14 +111,16 @@ object Http {
      * Downloads all [files] together, each split into pieces over several connections, because these
      * servers limit the speed of a single one. [onBytes] gets each chunk's size and may throw to cancel.
      */
-    fun download(files: List<Pair<String, File>>, headers: Map<String, String> = emptyMap(), onBytes: (Int) -> Unit) {
+    fun download(
+        files: List<Pair<String, File>>, headers: Map<String, String> = emptyMap(), connections: Int = CONNECTIONS, onBytes: (Int) -> Unit,
+    ) {
         val lock = Any()
         val stop = AtomicBoolean(false)
         val report = { n: Int ->
             if (stop.get()) throw IOException("Stopped")
             synchronized(lock) { onBytes(n) }
         }
-        val pool = Executors.newFixedThreadPool(CONNECTIONS)
+        val pool = Executors.newFixedThreadPool(connections)
         try {
             val sizes = files.map { (url, _) -> pool.submit(Callable { runCatching { head(url, 1, headers).second }.getOrDefault(-1L) }) }
                 .map { it.get() }
@@ -125,7 +129,7 @@ object Http {
             files.forEachIndexed { i, (url, dest) ->
                 val total = sizes[i]
                 RandomAccessFile(dest, "rw").use { it.setLength(maxOf(total, 0)) }
-                val pieces = if (total <= 0) 1 else maxOf((total / MIN_PIECE).coerceIn(1, CONNECTIONS.toLong()), (total + MAX_PIECE - 1) / MAX_PIECE)
+                val pieces = if (total <= 0) 1 else maxOf((total / MIN_PIECE).coerceIn(1, connections.toLong()), (total + MAX_PIECE - 1) / MAX_PIECE)
                 for (p in 0 until pieces) {
                     val from = if (total <= 0) 0 else total * p / pieces
                     val to = if (total <= 0) -1 else total * (p + 1) / pieces

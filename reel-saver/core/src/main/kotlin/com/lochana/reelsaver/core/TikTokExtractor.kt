@@ -6,19 +6,31 @@ import java.io.IOException
 /** Reads the stream that TikTok's own web player shows, which carries no watermark. */
 object TikTokExtractor {
 
-    fun load(link: String): Reel {
-        var last: Reel? = null
+    fun load(link: String, get: (String, MutableMap<String, String>) -> Page = Http::page): Reel {
+        val cookies = LinkedHashMap<String, String>()
+        var url = link
+        var said = ""
         // TikTok now and then answers with an empty shell page; asking again usually helps.
-        for (attempt in 1..2) {
-            var page = Http.page(link)
+        for (attempt in 1..3) {
+            var page = get(url, cookies)
             // The page of a photo post carries no data, but the same post is also served as a "video".
-            if (isPhoto(page.url)) page = Http.page(page.url.replaceFirst("/photo/", "/video/"))
-            last = parse(page)
-            if (last != null) break
-            if (attempt < 2) Thread.sleep(700L)
+            url = asVideo(page.url)
+            if (url != page.url) page = get(url, cookies)
+            parse(page)?.let { return it }
+            val answer = TikTokCheck.solve(page.html)
+            if (answer != null) {
+                page = get(url, LinkedHashMap(cookies + answer))
+                parse(Page(page.url, page.html, page.cookies.split("; ").filter { it.substringBefore('=') !in answer }.joinToString("; ")))
+                    ?.let { return it }
+            }
+            said = (if (answer != null) "check passed, " else "") + "${page.html.length} characters, " +
+                (Regex("<title>([^<]{0,60})").find(page.html)?.groupValues?.get(1) ?: "no title")
+            if (attempt < 3) Thread.sleep(500L * attempt)
         }
-        return last ?: throw ReelException(Failure.BLOCKED, "TikTok did not return the video")
+        throw ReelException(Failure.BLOCKED, "TikTok did not return the post ($said)")
     }
+
+    fun asVideo(url: String) = if (isPhoto(url)) url.replaceFirst("/photo/", "/video/") else url
 
     private fun isPhoto(url: String) = "/photo/" in url.substringBefore('?')
 

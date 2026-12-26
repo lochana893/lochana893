@@ -4,7 +4,7 @@ Android app (7.0+) that saves public Facebook reels, TikTok videos and YouTube v
 
 - Share a video to the app, or paste its link.
 - Saves the photos of public TikTok and Facebook posts in full size, to Pictures/ReelSaver.
-- Downloads copied links by itself, one after another, and keeps a list of past downloads.
+- Downloads copied links by itself, five at a time, and keeps a list of past downloads.
 - Tap links in the keyboard's clipboard to queue several. Android lets an app read only the last copied text, and only while it is open.
 - Or pick a quality, or save only the sound (M4A).
 - Saves the clean TikTok stream, without the added watermark. Logos already in an uploaded video stay.

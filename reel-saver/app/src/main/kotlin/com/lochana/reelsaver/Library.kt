@@ -34,6 +34,7 @@ data class Item(
 /** The download queue and history, newest first. Survives restarts. */
 object Library {
     private const val LIMIT = 300
+    const val MAY_IMPROVE = "The site didn't send the"
     private lateinit var file: File
     private val mutable = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = mutable
@@ -47,6 +48,14 @@ object Library {
         file = File(context.filesDir, "library.json")
         if (file.exists()) {
             mutable.value = runCatching { read(file.readText()) }.getOrDefault(emptyList())
+            // A new version may well manage what the last one could not, so give those links another go.
+            val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+            if (prefs.getLong("version", 0) != version) {
+                prefs.edit().putLong("version", version).apply()
+                mutable.value = items.value.map { if (it.status == Status.FAILED && MAY_IMPROVE in it.detail) it.copy(status = Status.WAITING, detail = "") else it }
+                save()
+            }
         } else {
             mutable.value = runCatching { earlierDownloads(context) }.getOrDefault(emptyList())
             save()

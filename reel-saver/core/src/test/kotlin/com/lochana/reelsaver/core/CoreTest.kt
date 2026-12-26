@@ -147,6 +147,28 @@ class CoreTest {
         assertEquals(Failure.AGE, e.failure)
     }
 
+    /** The page and the expected cookie come from running yt-dlp's own code on the same input. */
+    @Test fun passesTikTokCheckLikeYtDlp() {
+        val html = javaClass.getResource("/tiktok-check.html")!!.readText()
+        val expected = javaClass.getResource("/tiktok-check.txt")!!.readText().trim()
+        assertEquals(mapOf("_wafchallengeid" to expected, "waforiginalreid" to "R1"), TikTokCheck.solve(html))
+        assertNull(TikTokCheck.solve("<html>Please wait...</html>"))
+
+        val asked = ArrayList<Pair<String, String?>>()
+        val r = TikTokExtractor.load("https://vt.tiktok.com/x/") { url, cookies ->
+            asked += url to cookies["_wafchallengeid"]
+            val at = if ("vt." in url) "https://www.tiktok.com/@a/photo/7?_r=1" else url
+            cookies["ttwid"] = "1"
+            val jar = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            if ("_wafchallengeid" !in cookies) Page(at, html, jar)
+            else Page(at, tikTok("""{"itemInfo":{"itemStruct":{"id":"7","imagePost":{"images":[{"imageURL":{"urlList":["https://p16.tiktokcdn.com/2"]}}]}}}}""").html, jar)
+        }
+        assertEquals(listOf("https://p16.tiktokcdn.com/2"), r.photos)
+        assertEquals("ttwid=1", r.headers["Cookie"])
+        assertEquals("https://www.tiktok.com/@a/video/7?_r=1" to expected, asked.last())
+        assertEquals(3, asked.size)
+    }
+
     @Test fun readsTikTokPhotos() {
         val r = TikTokExtractor.parse(tikTok("""{"statusCode":0,"itemInfo":{"itemStruct":{"id":"7","desc":"D","video":{},"imagePost":{"images":[
             {"imageURL":{"urlList":["https://evil.example/1","https://p16.tiktokcdn-us.com/1"]}},{"imageURL":{"urlList":["https://p16.tiktokcdn.com/2"]}}]}}}}"""))!!
